@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { StatusBar } from 'expo-status-bar';
 import { useIncomingShare } from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -39,11 +40,40 @@ function nameOf(payload) {
   return name;
 }
 
+const URL_RE = /https?:\/\/[^\s<>"']+/i;
+
+// Adresse web contenue dans ce qui a été partagé (lien ou texte contenant un lien), sinon null.
+function linkOf(payload) {
+  const match = URL_RE.exec(String(payload.value || ''));
+  return match ? match[0] : null;
+}
+
+function isHtml(payload) {
+  return /html/i.test(String(payload.contentMimeType || ''));
+}
+
+// Un contenu partagé est un « vrai fichier » s'il a une adresse locale et n'est pas une page web.
+function isFile(payload) {
+  if (!payload.contentUri) {
+    return false;
+  }
+  if (['image', 'video', 'audio', 'file'].includes(payload.contentType)) {
+    return true;
+  }
+  return payload.contentType === 'website' && !!payload.contentMimeType && !isHtml(payload);
+}
+
+function linkFileName(link, index) {
+  const host = (/^https?:\/\/([^\/?#]+)/i.exec(link) || [])[1] || 'lien';
+  return ('Lien ' + host.replace(/^www\./i, '')).replace(/[\\/:*?"<>|\x00-\x1F]+/g, '_') + '.txt';
+}
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [saved, setSaved] = useState(null); // compte mémorisé (jeton dans le coffre du téléphone)
   const [session, setSession] = useState(null); // connecté
   const [notice, setNotice] = useState('');
+  const [linkFiles, setLinkFiles] = useState([]); // liens partagés, convertis en petits fichiers texte
 
   const { sharedPayloads, resolvedSharedPayloads, clearSharedPayloads, error: shareError } = useIncomingShare();
 
@@ -69,17 +99,61 @@ export default function App() {
     });
   }, [session]);
 
-  const files = useMemo(
+  const fileFiles = useMemo(
     () =>
-      (resolvedSharedPayloads || [])
-        .filter((p) => p.contentUri && ['image', 'video', 'audio', 'file'].includes(p.contentType))
-        .map((p) => ({
-          uri: p.contentUri,
-          name: nameOf(p),
-          mime: p.contentMimeType || p.mimeType || 'application/octet-stream',
-        })),
+      (resolvedSharedPayloads || []).filter(isFile).map((p) => ({
+        uri: p.contentUri,
+        name: nameOf(p),
+        mime: p.contentMimeType || p.mimeType || 'application/octet-stream',
+      })),
     [resolvedSharedPayloads]
   );
+
+  // Liens : ce qui n'est pas un fichier mais contient une adresse web.
+  const links = useMemo(
+    () =>
+      (resolvedSharedPayloads || [])
+        .filter((p) => !isFile(p))
+        .map(linkOf)
+        .filter(Boolean),
+    [resolvedSharedPayloads]
+  );
+  const linksKey = links.join('|');
+
+  useEffect(() => {
+    let alive = true;
+    if (links.length === 0) {
+      setLinkFiles([]);
+      return () => {
+        alive = false;
+      };
+    }
+    (async () => {
+      const dir = FileSystem.cacheDirectory + 'liens/';
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+      const out = [];
+      for (let i = 0; i < links.length; i++) {
+        const name = linkFileName(links[i], i);
+        const uri = dir + i + '-' + name;
+        try {
+          await FileSystem.writeAsStringAsync(uri, links[i] + '\n');
+          out.push({ uri, name, mime: 'text/plain' });
+        } catch (e) {
+          // ce lien est ignoré
+        }
+      }
+      if (alive) {
+        setLinkFiles(out);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linksKey]);
+
+  const files = useMemo(() => [...fileFiles, ...linkFiles], [fileFiles, linkFiles]);
+  const preparingLinks = links.length > 0 && linkFiles.length === 0;
 
   const hasShare = sharedPayloads.length > 0;
   const closeShare = useCallback(() => clearSharedPayloads(), [clearSharedPayloads]);
@@ -115,11 +189,11 @@ export default function App() {
       />
     );
   } else if (hasShare) {
-    if (shareError || (resolvedSharedPayloads.length > 0 && files.length === 0)) {
+    if (shareError || (resolvedSharedPayloads.length > 0 && files.length === 0 && !preparingLinks)) {
       content = (
         <View style={s.center}>
           <Text style={s.error}>
-            {shareError ? 'Impossible de lire ce qui a été partagé.' : 'Seuls les fichiers peuvent être envoyés (pas les textes ni les liens).'}
+            {shareError ? 'Impossible de lire ce qui a été partagé.' : 'Seuls les fichiers et les liens peuvent être envoyés (pas les textes simples).'}
           </Text>
           <TouchableOpacity style={s.btn} onPress={closeShare}>
             <Text style={s.btnText}>OK</Text>

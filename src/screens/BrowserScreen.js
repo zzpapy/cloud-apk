@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -6,10 +7,12 @@ import {
   BackHandler,
   FlatList,
   Image,
+  Linking,
   Modal,
   RefreshControl,
   Share,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -32,6 +35,9 @@ export default function BrowserScreen({ onLock }) {
   const [file, setFile] = useState(null); // fichier dont on affiche les actions
   const [uploads, setUploads] = useState(null); // fichiers choisis à envoyer
   const [showTrash, setShowTrash] = useState(false);
+  const [creating, setCreating] = useState(false); // saisie d'un nouveau dossier
+  const [folderName, setFolderName] = useState('');
+  const [folderBusy, setFolderBusy] = useState(false);
 
   const load = useCallback(async (p, silent) => {
     if (!silent) {
@@ -94,6 +100,24 @@ export default function BrowserScreen({ onLock }) {
     );
   }
 
+  const createDir = async () => {
+    if (!folderName.trim() || folderBusy) {
+      return;
+    }
+    setFolderBusy(true);
+    setError('');
+    try {
+      await api.createFolder(folderName.trim(), path);
+      setCreating(false);
+      setFolderName('');
+      load(path, true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const items = [
     ...data.folders.map((f) => ({ kind: 'dir', key: 'd:' + f.path, ...f })),
     ...data.files.map((f) => ({ kind: 'file', key: 'f:' + f.id, ...f })),
@@ -115,6 +139,15 @@ export default function BrowserScreen({ onLock }) {
         <TouchableOpacity style={s.iconBtn} onPress={pickFiles}>
           <Text style={s.iconBtnText}>＋ Envoyer</Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={s.iconBtn}
+          onPress={() => {
+            setError('');
+            setCreating(true);
+          }}
+        >
+          <Text style={s.iconBtnText}>📁＋</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={s.iconBtn} onPress={() => setShowTrash(true)}>
           <Text style={s.iconBtnText}>🗑️</Text>
         </TouchableOpacity>
@@ -122,6 +155,35 @@ export default function BrowserScreen({ onLock }) {
           <Text style={s.iconBtnText}>Verrouiller</Text>
         </TouchableOpacity>
       </View>
+
+      {creating ? (
+        <View style={{ padding: 14, backgroundColor: COLORS.card, borderBottomWidth: 1, borderBottomColor: COLORS.line }}>
+          <TextInput
+            style={s.input}
+            placeholder="Nom du nouveau dossier"
+            placeholderTextColor={COLORS.muted}
+            value={folderName}
+            onChangeText={setFolderName}
+            autoFocus
+            maxLength={60}
+            onSubmitEditing={createDir}
+          />
+          <View style={{ flexDirection: 'row' }}>
+            <TouchableOpacity
+              style={[s.btnLight, { flex: 1, marginRight: 8 }]}
+              onPress={() => {
+                setCreating(false);
+                setFolderName('');
+              }}
+            >
+              <Text style={s.btnLightText}>Annuler</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[s.btn, { flex: 1, width: undefined }]} onPress={createDir} disabled={folderBusy}>
+              <Text style={s.btnText}>{folderBusy ? 'Création…' : 'Créer'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
 
       {error ? (
         <Text style={[s.error, { marginTop: 12 }]}>{error}</Text>
@@ -230,6 +292,15 @@ function FileSheet({ file, onClose, onDeleted }) {
     setProgress(0);
     try {
       const uri = await api.downloadFile(file, setProgress);
+      // Fichier « Lien ….txt » (créé par un partage de lien) : on ouvre l'adresse dans le navigateur.
+      if (/^Lien .*\.txt$/i.test(file.name)) {
+        const text = await FileSystem.readAsStringAsync(uri);
+        const match = /https?:\/\/[^\s<>"']+/i.exec(text);
+        if (match) {
+          await Linking.openURL(match[0]);
+          return;
+        }
+      }
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, { mimeType: file.mime, dialogTitle: file.name });
       } else {
@@ -265,6 +336,23 @@ function FileSheet({ file, onClose, onDeleted }) {
     } catch (e) {
       setError(e.message);
       setBusy('');
+    }
+  };
+
+  // Envoie le lien par une appli précise (WhatsApp, SMS, e-mail).
+  const sendVia = async (kind) => {
+    const text = 'Voici « ' + file.name + ' » : ' + link.url;
+    const enc = encodeURIComponent(text);
+    const url =
+      kind === 'whatsapp'
+        ? 'whatsapp://send?text=' + enc
+        : kind === 'sms'
+          ? 'sms:?body=' + enc
+          : 'mailto:?subject=' + encodeURIComponent(file.name) + '&body=' + enc;
+    try {
+      await Linking.openURL(url);
+    } catch (e) {
+      setError(kind === 'whatsapp' ? "WhatsApp n'est pas installé sur ce téléphone." : "Impossible d'ouvrir cette application.");
     }
   };
 
@@ -350,6 +438,17 @@ function FileSheet({ file, onClose, onDeleted }) {
               <Text selectable style={[s.rowName, { marginBottom: 14 }]}>
                 {link.url}
               </Text>
+              <View style={{ flexDirection: 'row', marginBottom: 10 }}>
+                <TouchableOpacity style={[s.btnLight, { flex: 1, marginRight: 8 }]} onPress={() => sendVia('whatsapp')}>
+                  <Text style={s.btnLightText}>WhatsApp</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[s.btnLight, { flex: 1, marginRight: 8 }]} onPress={() => sendVia('sms')}>
+                  <Text style={s.btnLightText}>SMS</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[s.btnLight, { flex: 1 }]} onPress={() => sendVia('mail')}>
+                  <Text style={s.btnLightText}>E-mail</Text>
+                </TouchableOpacity>
+              </View>
               <TouchableOpacity style={s.btn} onPress={sendLink}>
                 <Text style={s.btnText}>Envoyer le lien…</Text>
               </TouchableOpacity>

@@ -12,8 +12,16 @@ export class ApiError extends Error {
 let token = null;
 let onUnauthorized = null;
 
+// Le jeton est aussi déposé dans un fichier privé de l'appli (provider.json) pour que « Mon cloud »
+// apparaisse dans le sélecteur de fichiers d'Android. Verrouiller l'appli le supprime.
 export function setToken(value) {
   token = value;
+  const file = FileSystem.documentDirectory + 'provider.json';
+  if (value) {
+    FileSystem.writeAsStringAsync(file, JSON.stringify({ base: BASE_URL, token: value })).catch(() => {});
+  } else {
+    FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {});
+  }
 }
 
 // Appelé quand le serveur répond 401 alors qu'on était connecté (jeton révoqué ou expiré).

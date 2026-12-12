@@ -15,6 +15,7 @@
       }
     },
     "plugins": [
+      "./plugins/withCloudProvider",
       "expo-secure-store",
       [
         "expo-sharing",
