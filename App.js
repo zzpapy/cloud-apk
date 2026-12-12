@@ -1,0 +1,152 @@
+import { StatusBar } from 'expo-status-bar';
+import { useIncomingShare } from 'expo-sharing';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+
+import * as api from './src/api';
+import { COLORS } from './src/config';
+import BrowserScreen from './src/screens/BrowserScreen';
+import LoginScreen from './src/screens/LoginScreen';
+import ShareScreen from './src/screens/ShareScreen';
+import { clearSession, loadSaved } from './src/session';
+import { s } from './src/styles';
+
+const EXTENSIONS = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/heic': '.heic',
+  'video/mp4': '.mp4',
+  'audio/mpeg': '.mp3',
+  'application/pdf': '.pdf',
+};
+
+function nameOf(payload) {
+  const mime = payload.contentMimeType || payload.mimeType || 'application/octet-stream';
+  let name = payload.originalName || '';
+  if (!name) {
+    const last = String(payload.contentUri).split('?')[0].split('/').pop() || 'fichier';
+    try {
+      name = decodeURIComponent(last);
+    } catch (e) {
+      name = last;
+    }
+  }
+  if (!/\.[A-Za-z0-9]{1,5}$/.test(name) && EXTENSIONS[mime]) {
+    name += EXTENSIONS[mime];
+  }
+  return name;
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [saved, setSaved] = useState(null); // compte mémorisé (jeton dans le coffre du téléphone)
+  const [session, setSession] = useState(null); // connecté
+  const [notice, setNotice] = useState('');
+
+  const { sharedPayloads, resolvedSharedPayloads, clearSharedPayloads, error: shareError } = useIncomingShare();
+
+  useEffect(() => {
+    loadSaved().then((value) => {
+      setSaved(value);
+      setReady(true);
+    });
+  }, []);
+
+  // Jeton refusé par le serveur : on oublie le compte et on redemande le mot de passe.
+  useEffect(() => {
+    if (!session) {
+      api.setUnauthorizedHandler(null);
+      return;
+    }
+    api.setUnauthorizedHandler(() => {
+      clearSession();
+      api.setToken(null);
+      setSaved(null);
+      setSession(null);
+      setNotice('Session expirée, reconnecte-toi avec ton mot de passe.');
+    });
+  }, [session]);
+
+  const files = useMemo(
+    () =>
+      (resolvedSharedPayloads || [])
+        .filter((p) => p.contentUri && ['image', 'video', 'audio', 'file'].includes(p.contentType))
+        .map((p) => ({
+          uri: p.contentUri,
+          name: nameOf(p),
+          mime: p.contentMimeType || p.mimeType || 'application/octet-stream',
+        })),
+    [resolvedSharedPayloads]
+  );
+
+  const hasShare = sharedPayloads.length > 0;
+  const closeShare = useCallback(() => clearSharedPayloads(), [clearSharedPayloads]);
+
+  const lock = () => {
+    api.setToken(null);
+    setSession(null);
+  };
+
+  let content;
+  if (!ready) {
+    content = (
+      <View style={s.center}>
+        <ActivityIndicator color={COLORS.primary} />
+      </View>
+    );
+  } else if (!session) {
+    content = (
+      <LoginScreen
+        key={saved ? 'saved' : 'new'}
+        saved={saved}
+        notice={notice}
+        hasIncomingShare={hasShare}
+        onLoggedIn={(value) => {
+          setNotice('');
+          setSaved(value);
+          setSession(value);
+        }}
+        onForget={(message) => {
+          setSaved(null);
+          setNotice(message);
+        }}
+      />
+    );
+  } else if (hasShare) {
+    if (shareError || (resolvedSharedPayloads.length > 0 && files.length === 0)) {
+      content = (
+        <View style={s.center}>
+          <Text style={s.error}>
+            {shareError ? 'Impossible de lire ce qui a été partagé.' : 'Seuls les fichiers peuvent être envoyés (pas les textes ni les liens).'}
+          </Text>
+          <TouchableOpacity style={s.btn} onPress={closeShare}>
+            <Text style={s.btnText}>OK</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    } else if (files.length === 0) {
+      content = (
+        <View style={s.center}>
+          <ActivityIndicator color={COLORS.primary} />
+          <Text style={[s.info, { marginTop: 12, marginBottom: 20 }]}>Préparation des fichiers…</Text>
+          <TouchableOpacity style={s.btnLight} onPress={closeShare}>
+            <Text style={s.btnLightText}>Annuler</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    } else {
+      content = <ShareScreen key={files.map((f) => f.uri).join('|')} files={files} onDone={closeShare} />;
+    }
+  } else {
+    content = <BrowserScreen onLock={lock} />;
+  }
+
+  return (
+    <>
+      <StatusBar style="dark" />
+      <View style={s.screen}>{content}</View>
+    </>
+  );
+}
