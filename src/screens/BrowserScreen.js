@@ -1,5 +1,6 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -300,6 +301,18 @@ function FileSheet({ file, onClose, onDeleted }) {
           await Linking.openURL(match[0]);
           return;
         }
+      }
+      // Autres fichiers : ouverture directe avec l'application par défaut du téléphone.
+      try {
+        const contentUri = await FileSystem.getContentUriAsync(uri);
+        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+          data: contentUri,
+          type: file.mime || '*/*',
+          flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+        });
+        return;
+      } catch (e) {
+        // Aucune appli pour ce type de fichier : menu de partage en secours.
       }
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, { mimeType: file.mime, dialogTitle: file.name });
