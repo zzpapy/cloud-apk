@@ -21,10 +21,22 @@ import {
 import * as api from '../api';
 import { useInsets } from '../insets';
 import UploadPanel from '../components/UploadPanel';
+import ShareListScreen from './ShareListScreen';
 import TrashScreen from './TrashScreen';
 import { COLORS } from '../config';
 import { formatDate, formatSize, iconFor } from '../format';
+import { ICON_MAIL, ICON_SMS, ICON_WHATSAPP } from '../icons';
 import { s } from '../styles';
+
+const send = {
+  row: { flexDirection: 'row', marginBottom: 10 },
+  btn: { flexDirection: 'row', flex: 1, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  text: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  icon: { width: 18, height: 18, marginRight: 8 },
+  whatsapp: { backgroundColor: '#25d366', marginRight: 8 },
+  sms: { backgroundColor: '#2563eb', marginRight: 8 },
+  mail: { backgroundColor: '#6b7785' },
+};
 
 export default function BrowserScreen({ onLock }) {
   const insets = useInsets();
@@ -36,17 +48,29 @@ export default function BrowserScreen({ onLock }) {
   const [file, setFile] = useState(null); // fichier dont on affiche les actions
   const [uploads, setUploads] = useState(null); // fichiers choisis à envoyer
   const [showTrash, setShowTrash] = useState(false);
+  const [showShares, setShowShares] = useState(false);
+  const [query, setQuery] = useState(''); // recherche en cours
+  const queryRef = useRef('');
+  const reqRef = useRef(0);
+  const searchTimer = useRef(null);
   const [creating, setCreating] = useState(false); // saisie d'un nouveau dossier
   const [folderName, setFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
 
   const load = useCallback(async (p, silent) => {
     if (!silent) {
+      // navigation vers un autre dossier : la recherche est effacée
+      queryRef.current = '';
+      setQuery('');
       setLoading(true);
     }
     setError('');
+    const reqId = ++reqRef.current;
     try {
-      const res = await api.list(p);
+      const res = await api.list(p, queryRef.current);
+      if (reqId !== reqRef.current) {
+        return; // une réponse plus récente a pris la place
+      }
       setData({ parent: res.parent, folders: res.folders || [], files: res.files || [] });
       setPath(res.path || '');
     } catch (e) {
@@ -90,6 +114,10 @@ export default function BrowserScreen({ onLock }) {
     }
   };
 
+  if (showShares) {
+    return <ShareListScreen onBack={() => setShowShares(false)} />;
+  }
+
   if (showTrash) {
     return (
       <TrashScreen
@@ -124,6 +152,13 @@ export default function BrowserScreen({ onLock }) {
     ...data.files.map((f) => ({ kind: 'file', key: 'f:' + f.id, ...f })),
   ];
 
+  const onSearch = (text) => {
+    setQuery(text);
+    queryRef.current = text.trim();
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => load(path, true), 300);
+  };
+
   const title = path ? path.slice(path.lastIndexOf('/') + 1) : 'Mon cloud';
 
   return (
@@ -134,9 +169,13 @@ export default function BrowserScreen({ onLock }) {
             <Text style={s.iconBtnText}>‹ Retour</Text>
           </TouchableOpacity>
         ) : null}
-        <Text style={s.headerTitle} numberOfLines={1}>
-          {title}
-        </Text>
+        {path !== '' ? (
+          <Text style={s.headerTitle} numberOfLines={1}>
+            {title}
+          </Text>
+        ) : (
+          <View style={{ flex: 1 }} />
+        )}
         <TouchableOpacity style={s.iconBtn} onPress={pickFiles}>
           <Text style={s.iconBtnText}>＋ Envoyer</Text>
         </TouchableOpacity>
@@ -149,12 +188,29 @@ export default function BrowserScreen({ onLock }) {
         >
           <Text style={s.iconBtnText}>📁＋</Text>
         </TouchableOpacity>
+        <TouchableOpacity style={s.iconBtn} onPress={() => setShowShares(true)}>
+          <Text style={s.iconBtnText}>🔗</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={s.iconBtn} onPress={() => setShowTrash(true)}>
           <Text style={s.iconBtnText}>🗑️</Text>
         </TouchableOpacity>
         <TouchableOpacity style={s.iconBtn} onPress={onLock}>
           <Text style={s.iconBtnText}>Verrouiller</Text>
         </TouchableOpacity>
+      </View>
+
+      <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+        <TextInput
+          style={s.input}
+          placeholder="Rechercher un fichier, ex. facture"
+          placeholderTextColor={COLORS.muted}
+          value={query}
+          onChangeText={onSearch}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+        />
       </View>
 
       {creating ? (
@@ -206,7 +262,7 @@ export default function BrowserScreen({ onLock }) {
               }}
             />
           }
-          ListEmptyComponent={error ? null : <Text style={s.empty}>Ce dossier est vide.</Text>}
+          ListEmptyComponent={error ? null : <Text style={s.empty}>{query.trim() ? 'Aucun résultat.' : 'Ce dossier est vide.'}</Text>}
           renderItem={({ item }) =>
             item.kind === 'dir' ? (
               <TouchableOpacity style={s.row} onPress={() => load(item.path)}>
@@ -451,15 +507,18 @@ function FileSheet({ file, onClose, onDeleted }) {
               <Text selectable style={[s.rowName, { marginBottom: 14 }]}>
                 {link.url}
               </Text>
-              <View style={{ flexDirection: 'row', marginBottom: 10 }}>
-                <TouchableOpacity style={[s.btnLight, { flex: 1, marginRight: 8 }]} onPress={() => sendVia('whatsapp')}>
-                  <Text style={s.btnLightText}>WhatsApp</Text>
+              <View style={send.row}>
+                <TouchableOpacity style={[send.btn, send.whatsapp]} onPress={() => sendVia('whatsapp')}>
+                  <Image source={{ uri: ICON_WHATSAPP }} style={send.icon} />
+                  <Text style={send.text} numberOfLines={1}>WhatsApp</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[s.btnLight, { flex: 1, marginRight: 8 }]} onPress={() => sendVia('sms')}>
-                  <Text style={s.btnLightText}>SMS</Text>
+                <TouchableOpacity style={[send.btn, send.sms]} onPress={() => sendVia('sms')}>
+                  <Image source={{ uri: ICON_SMS }} style={send.icon} />
+                  <Text style={send.text} numberOfLines={1}>SMS</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[s.btnLight, { flex: 1 }]} onPress={() => sendVia('mail')}>
-                  <Text style={s.btnLightText}>E-mail</Text>
+                <TouchableOpacity style={[send.btn, send.mail]} onPress={() => sendVia('mail')}>
+                  <Image source={{ uri: ICON_MAIL }} style={send.icon} />
+                  <Text style={send.text} numberOfLines={1}>E-mail</Text>
                 </TouchableOpacity>
               </View>
               <TouchableOpacity style={s.btn} onPress={sendLink}>

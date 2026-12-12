@@ -78,8 +78,8 @@ export function logout() {
   return request('/api/logout', { method: 'POST' });
 }
 
-export function list(path) {
-  return request('/api/list?d=' + encodeURIComponent(path || ''));
+export function list(path, q) {
+  return request('/api/list?d=' + encodeURIComponent(path || '') + (q ? '&q=' + encodeURIComponent(q) : ''));
 }
 
 export async function allFolders() {
@@ -93,6 +93,10 @@ export function createFolder(name, parent) {
 
 export function deleteFile(id) {
   return request('/api/files/' + id + '/delete', { method: 'POST' });
+}
+
+export function shareList() {
+  return request('/api/shares');
 }
 
 export function trashList() {
