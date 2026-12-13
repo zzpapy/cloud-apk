@@ -113,6 +113,14 @@ export function moveFolder(path, dest) {
   return request('/api/folders/move', { method: 'POST', body: { path, dest: dest || '' } });
 }
 
+export function renameFile(id, name) {
+  return request('/api/files/' + id + '/rename', { method: 'POST', body: { name } });
+}
+
+export function renameFolder(path, name) {
+  return request('/api/folders/rename', { method: 'POST', body: { path, name } });
+}
+
 export function shareList() {
   return request('/api/shares');
 }

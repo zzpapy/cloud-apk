@@ -497,11 +497,11 @@ export default function BrowserScreen({ onLock }) {
         ) : (
           <View style={{ flex: 1 }} />
         )}
-        <TouchableOpacity style={s.iconBtn} onPress={pickFiles} accessibilityLabel="Envoyer des fichiers">
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={pickFiles} accessibilityLabel="Envoyer des fichiers">
           <Image source={{ uri: ICON_UPLOAD }} style={{ width: 26, height: 26 }} />
         </TouchableOpacity>
         <TouchableOpacity
-          style={s.iconBtn}
+          style={[s.iconBtn, { marginHorizontal: 5 }]}
           onPress={() => {
             setError('');
             setCreating(true);
@@ -509,16 +509,16 @@ export default function BrowserScreen({ onLock }) {
         >
           <Text style={s.iconBtnText}>📁＋</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.iconBtn} onPress={() => setShowNas(true)}>
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowNas(true)}>
           <Text style={s.iconBtnText}>💽</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.iconBtn} onPress={() => setShowShares(true)}>
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowShares(true)}>
           <Text style={s.iconBtnText}>🔗</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.iconBtn} onPress={() => setShowTrash(true)}>
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowTrash(true)}>
           <Text style={s.iconBtnText}>🗑️</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.iconBtn} onPress={onLock} accessibilityLabel="Verrouiller">
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={onLock} accessibilityLabel="Verrouiller">
           <Image source={{ uri: ICON_LOGOUT }} style={{ width: 26, height: 26 }} />
         </TouchableOpacity>
       </View>
@@ -825,6 +825,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [link, setLink] = useState(null);
+  const [newName, setNewName] = useState(file.name);
 
   // Ouvre le fichier avec l'application par défaut du téléphone (il est d'abord téléchargé dans le cache).
   const download = async () => {
@@ -964,6 +965,31 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
     }
   };
 
+  // Renomme le fichier ou le dossier (rien n'est écrasé : un nom déjà pris est refusé avec un message).
+  const rename = async () => {
+    const name = newName.trim();
+    if (!name || busy) {
+      return;
+    }
+    if (name === file.name) {
+      setView('menu');
+      return;
+    }
+    setBusy('rename');
+    setError('');
+    try {
+      if (isFolder) {
+        await api.renameFolder(file.path, name);
+      } else {
+        await api.renameFile(file.id, name);
+      }
+      onMoved();
+    } catch (e) {
+      setBusy('');
+      setError(e.message);
+    }
+  };
+
   // Envoie le lien par une appli précise (WhatsApp, SMS, e-mail).
   const sendVia = async (kind) => {
     const text = (isFolder && mode === 'deposit' ? 'Dépose tes fichiers dans « ' : 'Voici « ') + file.name + ' » : ' + link.url;
@@ -1046,6 +1072,9 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
               >
                 <Text style={s.sheetBtnText}>Lien de dépôt (recevoir des fichiers)</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('rename')}>
+                <Text style={s.sheetBtnText}>Renommer</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('move')}>
                 <Text style={s.sheetBtnText}>Déplacer vers…</Text>
               </TouchableOpacity>
@@ -1069,6 +1098,9 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('days')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Créer un lien de partage</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('rename')} disabled={busy !== ''}>
+                <Text style={s.sheetBtnText}>Renommer</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('move')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Déplacer vers…</Text>
               </TouchableOpacity>
@@ -1077,6 +1109,36 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
               </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={onClose} disabled={busy === 'download'}>
                 <Text style={s.sheetBtnText}>Fermer</Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
+
+          {view === 'rename' ? (
+            <>
+              <TextInput
+                style={s.input}
+                value={newName}
+                onChangeText={setNewName}
+                placeholder={isFolder ? 'Nouveau nom du dossier' : 'Nouveau nom du fichier'}
+                placeholderTextColor={COLORS.muted}
+                autoFocus
+                selectTextOnFocus
+                maxLength={isFolder ? 60 : 200}
+                onSubmitEditing={rename}
+              />
+              <TouchableOpacity style={s.sheetBtn} onPress={rename} disabled={busy !== '' || !newName.trim()}>
+                <Text style={s.sheetBtnPrimary}>{busy === 'rename' ? 'Renommage…' : 'Renommer'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.sheetBtn}
+                onPress={() => {
+                  setNewName(file.name);
+                  setError('');
+                  setView('menu');
+                }}
+                disabled={busy !== ''}
+              >
+                <Text style={s.sheetBtnText}>Annuler</Text>
               </TouchableOpacity>
             </>
           ) : null}

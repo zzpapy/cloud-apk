@@ -30,6 +30,7 @@ class DepositWatchService : Service() {
         private const val CH_DEPOSIT = "deposits"
         private const val ONGOING_ID = 1
         private const val INFO_ID = 2
+        private const val DISK_ID = 3
         private const val POLL_MS = 60_000L
     }
 
@@ -105,6 +106,15 @@ class DepositWatchService : Service() {
                             }
                         }
                         prefs.edit().putLong("last", if (latest > last) latest else last).apply()
+                        // Alerte d'espace disque du NAS : une notification par alerte (numéro différent à chaque fois).
+                        val disk = json.optJSONObject("disk")
+                        if (disk != null) {
+                            val diskId = disk.optLong("id", 0L)
+                            if (diskId != 0L && diskId != prefs.getLong("disk", 0L)) {
+                                prefs.edit().putLong("disk", diskId).apply()
+                                showDisk(disk.optString("text", "Le disque du NAS est presque plein."))
+                            }
+                        }
                     }
                 } finally {
                     conn.disconnect()
@@ -174,6 +184,20 @@ class DepositWatchService : Service() {
             .build()
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(1000 + (id % 100000).toInt(), notification)
+    }
+
+    private fun showDisk(text: String) {
+        val notification = NotificationCompat.Builder(this, CH_DEPOSIT)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("Espace disque faible sur le NAS")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp())
+            .build()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(DISK_ID, notification)
     }
 
     private fun showInfo(title: String, text: String) {
