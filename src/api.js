@@ -162,9 +162,15 @@ function safeName(name) {
 
 // Télécharge le fichier dans le cache du téléphone et renvoie son adresse locale.
 export async function downloadFile(file, onProgress) {
-  const dir = FileSystem.cacheDirectory + 'telechargements/';
+  // Un dossier par version du fichier (id, taille, date) : si on l'a déjà téléchargé, on le rouvre sans le retélécharger.
+  const version = [file.id, file.size || 0, String(file.date || '').replace(/\D/g, '')].join('-');
+  const dir = FileSystem.cacheDirectory + 'telechargements/' + version + '/';
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const dest = dir + safeName(file.name);
+  const known = await FileSystem.getInfoAsync(dest).catch(() => null);
+  if (known && known.exists && known.size > 0 && (!file.size || known.size === file.size)) {
+    return dest;
+  }
   await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
 
   const task = FileSystem.createDownloadResumable(
@@ -192,6 +198,28 @@ export async function downloadFile(file, onProgress) {
     throw new ApiError('Téléchargement refusé (' + (result ? result.status : '?') + ').', result ? result.status : 0);
   }
   return result.uri;
+}
+
+// Télécharge dans le cache du téléphone le zip d'une sélection (fichiers et dossiers) et renvoie son adresse locale.
+export async function downloadSelectionZip(items) {
+  const dir = FileSystem.cacheDirectory + 'telechargements/zip-' + Date.now() + '/';
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+  const dest = dir + 'selection.zip';
+  const query = items.map((it) => 'items[]=' + encodeURIComponent((it.kind === 'dir' ? 'd:' + it.path : 'f:' + it.id))).join('&');
+  let result;
+  try {
+    result = await FileSystem.createDownloadResumable(BASE_URL + '/api/selection/zip?' + query, dest, { headers: authHeaders() }).downloadAsync();
+  } catch (e) {
+    throw new ApiError('Téléchargement impossible. Vérifie ta connexion.', 0);
+  }
+  if (!result || result.status !== 200) {
+    await FileSystem.deleteAsync(dir, { idempotent: true }).catch(() => {});
+    if (result && result.status === 401 && onUnauthorized) {
+      onUnauthorized();
+    }
+    throw new ApiError('Zip refusé par le serveur (' + (result ? result.status : '?') + ').', result ? result.status : 0);
+  }
+  return { uri: result.uri, dir };
 }
 
 // Envoie UN fichier. Renvoie { id, name, renamed }.

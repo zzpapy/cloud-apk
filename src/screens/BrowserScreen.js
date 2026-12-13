@@ -31,6 +31,7 @@ import TrashScreen from './TrashScreen';
 import { COLORS } from '../config';
 import { formatDate, formatSize, iconFor } from '../format';
 import { ICON_MAIL, ICON_SMS, ICON_WHATSAPP } from '../icons';
+import { ICON_LOGOUT, ICON_UPLOAD } from '../navIcons';
 import { s } from '../styles';
 
 const send = {
@@ -318,14 +319,11 @@ export default function BrowserScreen({ onLock }) {
     ]);
   };
 
-  // Télécharge les fichiers cochés dans un seul dossier du téléphone, choisi une fois (les dossiers sont ignorés).
+  // Télécharge la sélection dans un dossier du téléphone choisi à chaque fois : les fichiers un par un,
+  // ou un seul zip dès qu'un dossier est coché.
   const bulkDownload = async () => {
-    const list = selectedList.filter((it) => it.kind === 'file');
-    if (list.length === 0) {
-      setError('Coche au moins un fichier : les dossiers ne se téléchargent pas ici.');
-      return;
-    }
-    const skipped = selectedList.length - list.length;
+    const list = selectedList;
+    const withFolders = list.some((it) => it.kind === 'dir');
     setError('');
     let perm;
     try {
@@ -337,6 +335,29 @@ export default function BrowserScreen({ onLock }) {
     if (!perm.granted) {
       return;
     }
+
+    if (withFolders) {
+      let zip = null;
+      try {
+        setBulk('Préparation du zip…');
+        zip = await api.downloadSelectionZip(list);
+        const name = list.length === 1 ? list[0].name + '.zip' : 'Mon cloud.zip';
+        await writeIntoFolder(perm.directoryUri, { name, mime: 'application/zip' }, zip.uri);
+        setBulk('');
+        stopSelect();
+        Alert.alert('Zip enregistré', name + ' est dans le dossier choisi.');
+      } catch (e) {
+        setBulk('');
+        stopSelect();
+        setError(e.message || 'Le zip n\'a pas pu être créé.');
+      } finally {
+        if (zip) {
+          FileSystem.deleteAsync(zip.dir, { idempotent: true }).catch(() => {});
+        }
+      }
+      return;
+    }
+
     const r = await runEach(list, 'Téléchargement', async (it) => {
       const uri = await api.downloadFile(it);
       await writeIntoFolder(perm.directoryUri, it, uri);
@@ -345,7 +366,7 @@ export default function BrowserScreen({ onLock }) {
     if (r.fail > 0) {
       report(r);
     } else {
-      Alert.alert('Fichiers enregistrés', r.ok + ' fichier' + (r.ok > 1 ? 's' : '') + ' dans le dossier choisi.' + (skipped > 0 ? ' Les dossiers cochés ont été ignorés.' : ''));
+      Alert.alert('Fichiers enregistrés', r.ok + ' fichier' + (r.ok > 1 ? 's' : '') + ' dans le dossier choisi.');
     }
   };
 
@@ -439,8 +460,8 @@ export default function BrowserScreen({ onLock }) {
         ) : (
           <View style={{ flex: 1 }} />
         )}
-        <TouchableOpacity style={s.iconBtn} onPress={pickFiles}>
-          <Text style={s.iconBtnText}>＋ Envoyer</Text>
+        <TouchableOpacity style={s.iconBtn} onPress={pickFiles} accessibilityLabel="Envoyer des fichiers">
+          <Image source={{ uri: ICON_UPLOAD }} style={{ width: 26, height: 26 }} />
         </TouchableOpacity>
         <TouchableOpacity
           style={s.iconBtn}
@@ -460,8 +481,8 @@ export default function BrowserScreen({ onLock }) {
         <TouchableOpacity style={s.iconBtn} onPress={() => setShowTrash(true)}>
           <Text style={s.iconBtnText}>🗑️</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.iconBtn} onPress={onLock}>
-          <Text style={s.iconBtnText}>Verrouiller</Text>
+        <TouchableOpacity style={s.iconBtn} onPress={onLock} accessibilityLabel="Verrouiller">
+          <Image source={{ uri: ICON_LOGOUT }} style={{ width: 26, height: 26 }} />
         </TouchableOpacity>
       </View>
 
