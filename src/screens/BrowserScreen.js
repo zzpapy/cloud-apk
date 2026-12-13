@@ -12,6 +12,7 @@ import {
   BackHandler,
   FlatList,
   Image,
+  Keyboard,
   Linking,
   Modal,
   RefreshControl,
@@ -826,6 +827,15 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   const [error, setError] = useState('');
   const [link, setLink] = useState(null);
   const [newName, setNewName] = useState(file.name);
+  const [kb, setKb] = useState(0); // hauteur du clavier : la feuille remonte pour que le champ reste visible
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setKb(e.endCoordinates.height));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   // Ouvre le fichier avec l'application par défaut du téléphone (il est d'abord téléchargé dans le cache).
   const download = async () => {
@@ -1033,7 +1043,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   return (
     <Modal visible transparent animationType="slide" onRequestClose={busy ? () => {} : onClose}>
       <View style={s.overlay}>
-        <View style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}>
+        <View style={[s.sheet, { paddingBottom: kb > 0 ? kb + 12 : insets.bottom + 18 }]}>
           <Text style={s.sheetTitle} numberOfLines={2}>
             {file.name}
           </Text>
