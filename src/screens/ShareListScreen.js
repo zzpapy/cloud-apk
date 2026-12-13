@@ -95,6 +95,7 @@ export default function ShareListScreen({ onBack }) {
           renderItem={({ item }) => (
             <View style={[s.row, { flexDirection: 'column', alignItems: 'stretch' }]}>
               <Text style={s.rowName} numberOfLines={2}>
+                {item.kind === 'folder' ? '📁 ' : ''}
                 {item.name}
               </Text>
               <Text style={s.rowMeta}>Valable jusqu'au {formatDate(item.expires)}</Text>

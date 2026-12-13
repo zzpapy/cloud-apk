@@ -16,7 +16,7 @@ function leaf(path) {
 }
 
 // Choix d'un dossier existant (on navigue dedans) ou création d'un nouveau dossier.
-export default function FolderPicker({ subtitle, onChoose, onCancel }) {
+export default function FolderPicker({ subtitle, onChoose, onCancel, chooseLabel = 'Envoyer dans' }) {
   const [folders, setFolders] = useState(null);
   const [current, setCurrent] = useState('');
   const [error, setError] = useState('');
@@ -132,7 +132,7 @@ export default function FolderPicker({ subtitle, onChoose, onCancel }) {
               <Text style={s.btnLightText}>＋ Nouveau dossier{current ? ' dans « ' + leaf(current) + ' »' : ''}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={s.btn} onPress={() => onChoose(current)}>
-              <Text style={s.btnText}>Envoyer dans « {current ? leaf(current) : 'Mon cloud'} »</Text>
+              <Text style={s.btnText}>{chooseLabel} « {current ? leaf(current) : 'Mon cloud'} »</Text>
             </TouchableOpacity>
           </View>
         )}

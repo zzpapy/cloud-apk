@@ -5,6 +5,9 @@ import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Animated,
+  PanResponder,
   BackHandler,
   FlatList,
   Image,
@@ -21,6 +24,7 @@ import {
 import * as api from '../api';
 import { useInsets } from '../insets';
 import UploadPanel from '../components/UploadPanel';
+import FolderPicker from '../components/FolderPicker';
 import ShareListScreen from './ShareListScreen';
 import TrashScreen from './TrashScreen';
 import { COLORS } from '../config';
@@ -53,6 +57,44 @@ export default function BrowserScreen({ onLock }) {
   const queryRef = useRef('');
   const reqRef = useRef(0);
   const searchTimer = useRef(null);
+
+  // Glisser-déposer : appui long sur un fichier, puis on le fait glisser sur un dossier (ou sur « Retour »).
+  const [dragFile, setDragFile] = useState(null);
+  const [hoverKey, setHoverKey] = useState(null);
+  const [folderShare, setFolderShare] = useState(null); // dossier dont on crée un lien de partage
+  const dragRef = useRef(null);
+  const capturingRef = useRef(false);
+  const hoverRef = useRef(null);
+  const folderRefs = useRef({});
+  const upRef = useRef(null);
+  const dropRects = useRef([]);
+  const ghost = useRef(new Animated.ValueXY({ x: -500, y: -500 })).current;
+  const finishRef = useRef(() => {});
+  const dropRef = useRef(() => {});
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponderCapture: () => {
+        if (dragRef.current) {
+          capturingRef.current = true;
+          return true;
+        }
+        return false;
+      },
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (e) => {
+        const { pageX, pageY } = e.nativeEvent;
+        ghost.setValue({ x: pageX - 90, y: pageY - 70 });
+        const hit = dropRects.current.find((r) => pageX >= r.x && pageX <= r.x + r.w && pageY >= r.y && pageY <= r.y + r.h);
+        const key = hit ? hit.key : null;
+        if (key !== hoverRef.current) {
+          hoverRef.current = key;
+          setHoverKey(key);
+        }
+      },
+      onPanResponderRelease: () => finishRef.current(true),
+      onPanResponderTerminate: () => finishRef.current(false),
+    })
+  ).current;
   const [creating, setCreating] = useState(false); // saisie d'un nouveau dossier
   const [folderName, setFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
@@ -114,6 +156,57 @@ export default function BrowserScreen({ onLock }) {
     }
   };
 
+  const finishDrag = (drop) => {
+    const f = dragRef.current;
+    const target = dropRects.current.find((r) => r.key === hoverRef.current);
+    dragRef.current = null;
+    capturingRef.current = false;
+    hoverRef.current = null;
+    dropRects.current = [];
+    setDragFile(null);
+    setHoverKey(null);
+    ghost.setValue({ x: -500, y: -500 });
+    if (drop && f && target) {
+      dropRef.current(f, target.dest, '');
+    }
+  };
+  finishRef.current = finishDrag;
+
+  const startDrag = (item) => {
+    dragRef.current = item;
+    capturingRef.current = false;
+    setDragFile(item);
+    const rects = [];
+    const add = (key, dest, node) => {
+      if (node) {
+        node.measure((x, y, w, h, px, py) => rects.push({ key, dest, x: px, y: py, w, h }));
+      }
+    };
+    Object.keys(folderRefs.current).forEach((p) => add('d:' + p, p, folderRefs.current[p]));
+    if (path !== '') {
+      add('up', data.parent || '', upRef.current);
+    }
+    dropRects.current = rects;
+  };
+
+  const dropFile = async (f, dest, mode) => {
+    try {
+      await api.moveFile(f.id, dest, mode);
+      load(path, true);
+    } catch (e) {
+      if (e.status === 409) {
+        Alert.alert('Fichier déjà présent', e.message, [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Garder les deux', onPress: () => dropFile(f, dest, 'rename') },
+          { text: 'Remplacer', style: 'destructive', onPress: () => dropFile(f, dest, 'replace') },
+        ]);
+      } else {
+        setError(e.message);
+      }
+    }
+  };
+  dropRef.current = dropFile;
+
   if (showShares) {
     return <ShareListScreen onBack={() => setShowShares(false)} />;
   }
@@ -162,12 +255,17 @@ export default function BrowserScreen({ onLock }) {
   const title = path ? path.slice(path.lastIndexOf('/') + 1) : 'Mon cloud';
 
   return (
-    <View style={[s.screen, { paddingTop: insets.top }]}>
+    <View style={[s.screen, { paddingTop: insets.top }]} {...pan.panHandlers}>
       <View style={s.header}>
         {path !== '' ? (
-          <TouchableOpacity style={s.iconBtn} onPress={() => load(data.parent || '')}>
-            <Text style={s.iconBtnText}>‹ Retour</Text>
-          </TouchableOpacity>
+          <View ref={upRef} collapsable={false}>
+            <TouchableOpacity
+              style={[s.iconBtn, hoverKey === 'up' ? { backgroundColor: '#dbeafe', borderRadius: 8 } : null]}
+              onPress={() => load(data.parent || '')}
+            >
+              <Text style={s.iconBtnText}>‹ Retour</Text>
+            </TouchableOpacity>
+          </View>
         ) : null}
         {path !== '' ? (
           <Text style={s.headerTitle} numberOfLines={1}>
@@ -263,23 +361,51 @@ export default function BrowserScreen({ onLock }) {
             />
           }
           ListEmptyComponent={error ? null : <Text style={s.empty}>{query.trim() ? 'Aucun résultat.' : 'Ce dossier est vide.'}</Text>}
+          extraData={hoverKey + '|' + (dragFile ? dragFile.id : '')}
+          scrollEnabled={!dragFile}
           renderItem={({ item }) =>
             item.kind === 'dir' ? (
-              <TouchableOpacity style={s.row} onPress={() => load(item.path)}>
-                <View style={s.rowIcon}>
-                  <Text style={s.rowIconText}>📁</Text>
-                </View>
-                <View style={s.rowBody}>
-                  <Text style={s.rowName} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  <Text style={s.rowMeta}>
-                    {item.count} élément{item.count > 1 ? 's' : ''}
-                  </Text>
-                </View>
-              </TouchableOpacity>
+              <View
+                ref={(r) => {
+                  if (r) {
+                    folderRefs.current[item.path] = r;
+                  } else {
+                    delete folderRefs.current[item.path];
+                  }
+                }}
+                collapsable={false}
+              >
+                <TouchableOpacity
+                  style={[s.row, hoverKey === 'd:' + item.path ? { backgroundColor: '#dbeafe' } : null]}
+                  onPress={() => load(item.path)}
+                  onLongPress={() => setFolderShare(item)}
+                  delayLongPress={450}
+                >
+                  <View style={s.rowIcon}>
+                    <Text style={s.rowIconText}>📁</Text>
+                  </View>
+                  <View style={s.rowBody}>
+                    <Text style={s.rowName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={s.rowMeta}>
+                      {item.count} élément{item.count > 1 ? 's' : ''}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
             ) : (
-              <TouchableOpacity style={s.row} onPress={() => setFile(item)}>
+              <TouchableOpacity
+                style={[s.row, dragFile && dragFile.id === item.id ? { opacity: 0.4 } : null]}
+                onPress={() => setFile(item)}
+                onLongPress={() => startDrag(item)}
+                delayLongPress={350}
+                onPressOut={() => {
+                  if (dragRef.current && !capturingRef.current) {
+                    finishDrag(false);
+                  }
+                }}
+              >
                 {item.thumb ? (
                   <Image source={api.thumbSource(item.id)} style={s.rowThumb} />
                 ) : (
@@ -301,11 +427,39 @@ export default function BrowserScreen({ onLock }) {
         />
       )}
 
+      {dragFile ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            transform: ghost.getTranslateTransform(),
+            backgroundColor: '#fff',
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            maxWidth: 220,
+            elevation: 8,
+          }}
+        >
+          <Text style={s.rowName} numberOfLines={1}>
+            {dragFile.name}
+          </Text>
+        </Animated.View>
+      ) : null}
+
+      {folderShare ? <FileSheet file={folderShare} isFolder onClose={() => setFolderShare(null)} /> : null}
+
       {file ? (
         <FileSheet
           file={file}
           onClose={() => setFile(null)}
           onDeleted={() => {
+            setFile(null);
+            load(path, true);
+          }}
+          onMoved={() => {
             setFile(null);
             load(path, true);
           }}
@@ -335,9 +489,9 @@ export default function BrowserScreen({ onLock }) {
 }
 
 // Actions sur un fichier : ouvrir / enregistrer, ou créer un lien de partage.
-function FileSheet({ file, onClose, onDeleted }) {
+function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   const insets = useInsets();
-  const [view, setView] = useState('menu'); // menu | days | link
+  const [view, setView] = useState(isFolder ? 'days' : 'menu'); // menu | days | link
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
@@ -386,7 +540,7 @@ function FileSheet({ file, onClose, onDeleted }) {
     setBusy('link');
     setError('');
     try {
-      const res = await api.createShareLink(file.id, days);
+      const res = isFolder ? await api.createFolderShareLink(file.path, days) : await api.createShareLink(file.id, days);
       setLink(res);
       setView('link');
     } catch (e) {
@@ -405,6 +559,31 @@ function FileSheet({ file, onClose, onDeleted }) {
     } catch (e) {
       setError(e.message);
       setBusy('');
+    }
+  };
+
+  // Déplace le fichier dans un autre dossier ; si le nom existe déjà, on demande quoi faire.
+  const moveTo = async (dest, mode) => {
+    if (busy) {
+      return;
+    }
+    setBusy('move');
+    setError('');
+    try {
+      await api.moveFile(file.id, dest, mode);
+      onMoved();
+    } catch (e) {
+      setBusy('');
+      setView('menu');
+      if (e.status === 409) {
+        Alert.alert('Fichier déjà présent', e.message, [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Garder les deux', onPress: () => moveTo(dest, 'rename') },
+          { text: 'Remplacer', style: 'destructive', onPress: () => moveTo(dest, 'replace') },
+        ]);
+      } else {
+        setError(e.message);
+      }
     }
   };
 
@@ -433,6 +612,21 @@ function FileSheet({ file, onClose, onDeleted }) {
     }
   };
 
+  if (view === 'move') {
+    return (
+      <Modal visible animationType="slide" onRequestClose={() => setView('menu')}>
+        <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+          <FolderPicker
+            subtitle={file.name}
+            chooseLabel="Déplacer dans"
+            onChoose={(dest) => moveTo(dest, '')}
+            onCancel={() => setView('menu')}
+          />
+        </View>
+      </Modal>
+    );
+  }
+
   return (
     <Modal visible transparent animationType="slide" onRequestClose={busy ? () => {} : onClose}>
       <View style={s.overlay}>
@@ -441,7 +635,7 @@ function FileSheet({ file, onClose, onDeleted }) {
             {file.name}
           </Text>
           <Text style={s.sheetMeta}>
-            {formatSize(file.size)} · {formatDate(file.date)}
+            {isFolder ? 'Dossier · ' + file.count + ' élément' + (file.count > 1 ? 's' : '') : formatSize(file.size) + ' · ' + formatDate(file.date)}
           </Text>
 
           {error ? <Text style={s.error}>{error}</Text> : null}
@@ -462,6 +656,9 @@ function FileSheet({ file, onClose, onDeleted }) {
               </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('days')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Créer un lien de partage</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('move')} disabled={busy !== ''}>
+                <Text style={s.sheetBtnText}>Déplacer vers…</Text>
               </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('delete')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnDanger}>Supprimer</Text>
@@ -493,7 +690,7 @@ function FileSheet({ file, onClose, onDeleted }) {
                 </TouchableOpacity>
               ))}
               {busy === 'link' ? <ActivityIndicator style={{ marginTop: 10 }} color={COLORS.primary} /> : null}
-              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('menu')} disabled={busy !== ''}>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => (isFolder ? onClose() : setView('menu'))} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Retour</Text>
               </TouchableOpacity>
             </>

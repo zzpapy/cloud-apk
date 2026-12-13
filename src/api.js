@@ -95,6 +95,10 @@ export function deleteFile(id) {
   return request('/api/files/' + id + '/delete', { method: 'POST' });
 }
 
+export function moveFile(id, dest, mode) {
+  return request('/api/files/' + id + '/move', { method: 'POST', body: { dest: dest || '', mode: mode || '' } });
+}
+
 export function shareList() {
   return request('/api/shares');
 }
@@ -121,6 +125,10 @@ export function trashThumbSource(id) {
 
 export function createShareLink(id, days) {
   return request('/api/files/' + id + '/share', { method: 'POST', body: { days } });
+}
+
+export function createFolderShareLink(path, days) {
+  return request('/api/folders/share', { method: 'POST', body: { path, days } });
 }
 
 // Source d'image pour <Image> : le jeton part dans l'en-tête, jamais dans l'adresse.
