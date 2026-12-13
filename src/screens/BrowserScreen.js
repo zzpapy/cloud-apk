@@ -566,20 +566,36 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
     }
   };
 
-  // Télécharge le fichier puis ouvre le menu Android « Enregistrer dans… » pour choisir où le ranger.
+  // Télécharge le fichier et l'enregistre dans un dossier du téléphone, choisi à chaque fois.
   const save = async () => {
-    setBusy('download');
+    if (busy) {
+      return;
+    }
+    const SAF = FileSystem.StorageAccessFramework;
     setError('');
-    setProgress(0);
+
     try {
-      const uri = await api.downloadFile(file, setProgress);
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: file.mime, dialogTitle: 'Enregistrer ' + file.name });
-      } else {
-        setError("Le menu d'enregistrement n'est pas disponible sur ce téléphone.");
+      const perm = await SAF.requestDirectoryPermissionsAsync();
+      if (!perm.granted) {
+        return;
       }
+
+      setBusy('download');
+      setProgress(0);
+      const uri = await api.downloadFile(file, setProgress);
+
+      const generic = !file.mime || file.mime === 'application/octet-stream';
+      const base = generic ? file.name : file.name.replace(/\.[^./]+$/, '');
+      const target = await SAF.createFileAsync(perm.directoryUri, base, file.mime || 'application/octet-stream');
+      try {
+        await FileSystem.copyAsync({ from: uri, to: target });
+      } catch (e) {
+        const data = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+        await FileSystem.writeAsStringAsync(target, data, { encoding: FileSystem.EncodingType.Base64 });
+      }
+      Alert.alert('Fichier enregistré', '« ' + file.name + ' » est enregistré dans le dossier choisi.');
     } catch (e) {
-      setError(e.message);
+      setError(e.message || "Impossible d'enregistrer le fichier.");
     } finally {
       setBusy('');
     }
