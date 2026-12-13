@@ -491,7 +491,8 @@ export default function BrowserScreen({ onLock }) {
 // Actions sur un fichier : ouvrir / enregistrer, ou créer un lien de partage.
 function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   const insets = useInsets();
-  const [view, setView] = useState(isFolder ? 'days' : 'menu'); // menu | days | link
+  const [view, setView] = useState('menu'); // menu | days | link
+  const [mode, setMode] = useState('share'); // dossier : share (téléchargement) | deposit (dépôt)
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
@@ -540,7 +541,11 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
     setBusy('link');
     setError('');
     try {
-      const res = isFolder ? await api.createFolderShareLink(file.path, days) : await api.createShareLink(file.id, days);
+      const res = isFolder
+        ? mode === 'deposit'
+          ? await api.createDepositLink(file.path, days)
+          : await api.createFolderShareLink(file.path, days)
+        : await api.createShareLink(file.id, days);
       setLink(res);
       setView('link');
     } catch (e) {
@@ -589,7 +594,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
 
   // Envoie le lien par une appli précise (WhatsApp, SMS, e-mail).
   const sendVia = async (kind) => {
-    const text = 'Voici « ' + file.name + ' » : ' + link.url;
+    const text = (isFolder && mode === 'deposit' ? 'Dépose tes fichiers dans « ' : 'Voici « ') + file.name + ' » : ' + link.url;
     const enc = encodeURIComponent(text);
     const url =
       kind === 'whatsapp'
@@ -649,7 +654,33 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
             </View>
           ) : null}
 
-          {view === 'menu' ? (
+          {view === 'menu' && isFolder ? (
+            <>
+              <TouchableOpacity
+                style={s.sheetBtn}
+                onPress={() => {
+                  setMode('share');
+                  setView('days');
+                }}
+              >
+                <Text style={s.sheetBtnPrimary}>Lien de partage (télécharger le dossier)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.sheetBtn}
+                onPress={() => {
+                  setMode('deposit');
+                  setView('days');
+                }}
+              >
+                <Text style={s.sheetBtnText}>Lien de dépôt (recevoir des fichiers)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={onClose}>
+                <Text style={s.sheetBtnText}>Fermer</Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
+
+          {view === 'menu' && !isFolder ? (
             <>
               <TouchableOpacity style={s.sheetBtn} onPress={download} disabled={busy !== ''}>
                 <Text style={s.sheetBtnPrimary}>Télécharger / ouvrir</Text>
@@ -690,7 +721,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
                 </TouchableOpacity>
               ))}
               {busy === 'link' ? <ActivityIndicator style={{ marginTop: 10 }} color={COLORS.primary} /> : null}
-              <TouchableOpacity style={s.sheetBtn} onPress={() => (isFolder ? onClose() : setView('menu'))} disabled={busy !== ''}>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('menu')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Retour</Text>
               </TouchableOpacity>
             </>

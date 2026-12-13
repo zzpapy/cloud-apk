@@ -47,7 +47,7 @@ export default function ShareListScreen({ onBack }) {
   }, [onBack]);
 
   const sendVia = async (item, kind) => {
-    const text = 'Voici « ' + item.name + ' » : ' + item.url;
+    const text = (item.kind === 'deposit' ? 'Dépose tes fichiers dans « ' : 'Voici « ') + item.name + ' » : ' + item.url;
     const enc = encodeURIComponent(text);
     const url =
       kind === 'whatsapp'
@@ -95,7 +95,7 @@ export default function ShareListScreen({ onBack }) {
           renderItem={({ item }) => (
             <View style={[s.row, { flexDirection: 'column', alignItems: 'stretch' }]}>
               <Text style={s.rowName} numberOfLines={2}>
-                {item.kind === 'folder' ? '📁 ' : ''}
+                {item.kind === 'folder' ? '📁 ' : item.kind === 'deposit' ? '📥 ' : ''}
                 {item.name}
               </Text>
               <Text style={s.rowMeta}>Valable jusqu'au {formatDate(item.expires)}</Text>

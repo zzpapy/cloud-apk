@@ -131,6 +131,10 @@ export function createFolderShareLink(path, days) {
   return request('/api/folders/share', { method: 'POST', body: { path, days } });
 }
 
+export function createDepositLink(path, days) {
+  return request('/api/folders/deposit', { method: 'POST', body: { path, days } });
+}
+
 // Source d'image pour <Image> : le jeton part dans l'en-tête, jamais dans l'adresse.
 export function thumbSource(id) {
   return { uri: BASE_URL + '/api/files/' + id + '/thumb', headers: authHeaders() };
