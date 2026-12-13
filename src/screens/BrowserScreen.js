@@ -43,6 +43,29 @@ const send = {
   mail: { backgroundColor: '#6b7785' },
 };
 
+const bar = {
+  wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e5eaf1', paddingTop: 8, paddingHorizontal: 8 },
+  row: { flexDirection: 'row' },
+  btn: { flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', marginHorizontal: 3, backgroundColor: '#eef2f8' },
+  text: { color: '#2563eb', fontSize: 13, fontWeight: '700' },
+  danger: { color: '#d93025', fontSize: 13, fontWeight: '700' },
+  link: { color: '#2563eb', fontSize: 14, fontWeight: '700', marginLeft: 16 },
+};
+
+// Écrit un fichier déjà téléchargé dans un dossier du téléphone choisi (accès Android par dossier).
+async function writeIntoFolder(dirUri, file, cacheUri) {
+  const SAF = FileSystem.StorageAccessFramework;
+  const generic = !file.mime || file.mime === 'application/octet-stream';
+  const base = generic ? file.name : file.name.replace(/\.[^./]+$/, '');
+  const target = await SAF.createFileAsync(dirUri, base, file.mime || 'application/octet-stream');
+  try {
+    await FileSystem.copyAsync({ from: cacheUri, to: target });
+  } catch (e) {
+    const data = await FileSystem.readAsStringAsync(cacheUri, { encoding: FileSystem.EncodingType.Base64 });
+    await FileSystem.writeAsStringAsync(target, data, { encoding: FileSystem.EncodingType.Base64 });
+  }
+}
+
 export default function BrowserScreen({ onLock }) {
   const insets = useInsets();
   const [path, setPath] = useState('');
@@ -55,6 +78,14 @@ export default function BrowserScreen({ onLock }) {
   const [showTrash, setShowTrash] = useState(false);
   const [showShares, setShowShares] = useState(false);
   const [showNas, setShowNas] = useState(false);
+  const [selecting, setSelecting] = useState(false); // mode sélection multiple
+  const [selected, setSelected] = useState({}); // éléments cochés, par clé
+  const [bulk, setBulk] = useState(''); // action de groupe en cours
+  const [bulkPanel, setBulkPanel] = useState(null); // move | days
+  const selectingRef = useRef(false);
+  selectingRef.current = selecting;
+  const selectedList = Object.values(selected);
+  const count = selectedList.length;
   const [query, setQuery] = useState(''); // recherche en cours
   const queryRef = useRef('');
   const reqRef = useRef(0);
@@ -106,6 +137,7 @@ export default function BrowserScreen({ onLock }) {
       // navigation vers un autre dossier : la recherche est effacée
       queryRef.current = '';
       setQuery('');
+      setSelected({});
       setLoading(true);
     }
     setError('');
@@ -137,6 +169,11 @@ export default function BrowserScreen({ onLock }) {
   // Le bouton retour d'Android remonte d'un dossier ; à la racine il quitte l'appli.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selectingRef.current) {
+        setSelecting(false);
+        setSelected({});
+        return true;
+      }
       if (pathRef.current !== '') {
         load(parentRef.current || '');
         return true;
@@ -208,6 +245,128 @@ export default function BrowserScreen({ onLock }) {
     }
   };
   dropRef.current = dropFile;
+
+  const toggle = (item) => {
+    setSelected((cur) => {
+      const next = { ...cur };
+      if (next[item.key]) {
+        delete next[item.key];
+      } else {
+        next[item.key] = item;
+      }
+      return next;
+    });
+  };
+
+  const stopSelect = () => {
+    setSelecting(false);
+    setSelected({});
+    setBulkPanel(null);
+  };
+
+  // Applique une action à chaque élément coché, un par un ; renvoie le bilan.
+  const runEach = async (list, label, fn) => {
+    let ok = 0;
+    let fail = 0;
+    let firstError = '';
+    for (let i = 0; i < list.length; i++) {
+      setBulk(label + ' ' + (i + 1) + '/' + list.length + '…');
+      try {
+        await fn(list[i]);
+        ok++;
+      } catch (e) {
+        fail++;
+        if (!firstError) {
+          firstError = e.message;
+        }
+      }
+    }
+    setBulk('');
+    return { ok, fail, firstError };
+  };
+
+  const report = (r) => {
+    if (r.fail > 0) {
+      setError(r.fail + ' élément' + (r.fail > 1 ? 's' : '') + ' en échec sur ' + (r.ok + r.fail) + ' : ' + r.firstError);
+    }
+  };
+
+  // Déplace tout dans le dossier choisi ; en cas de nom déjà pris, les deux sont gardés (renommé « (1) »).
+  const bulkMove = async (dest) => {
+    setBulkPanel(null);
+    const list = selectedList;
+    const r = await runEach(list, 'Déplacement', (it) => (it.kind === 'dir' ? api.moveFolder(it.path, dest) : api.moveFile(it.id, dest, 'rename')));
+    stopSelect();
+    await load(path, true);
+    report(r);
+  };
+
+  const bulkDelete = () => {
+    const list = selectedList;
+    Alert.alert('Mettre à la corbeille ?', list.length + ' élément' + (list.length > 1 ? 's' : '') + ' (les dossiers avec leur contenu). Tu pourras les restaurer depuis le site.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Mettre à la corbeille',
+        style: 'destructive',
+        onPress: async () => {
+          const r = await runEach(list, 'Suppression', (it) => (it.kind === 'dir' ? api.deleteFolder(it.path) : api.deleteFile(it.id)));
+          stopSelect();
+          await load(path, true);
+          report(r);
+        },
+      },
+    ]);
+  };
+
+  // Télécharge les fichiers cochés dans un seul dossier du téléphone, choisi une fois (les dossiers sont ignorés).
+  const bulkDownload = async () => {
+    const list = selectedList.filter((it) => it.kind === 'file');
+    if (list.length === 0) {
+      setError('Coche au moins un fichier : les dossiers ne se téléchargent pas ici.');
+      return;
+    }
+    const skipped = selectedList.length - list.length;
+    setError('');
+    let perm;
+    try {
+      perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+    } catch (e) {
+      setError("Impossible d'ouvrir le stockage du téléphone.");
+      return;
+    }
+    if (!perm.granted) {
+      return;
+    }
+    const r = await runEach(list, 'Téléchargement', async (it) => {
+      const uri = await api.downloadFile(it);
+      await writeIntoFolder(perm.directoryUri, it, uri);
+    });
+    stopSelect();
+    if (r.fail > 0) {
+      report(r);
+    } else {
+      Alert.alert('Fichiers enregistrés', r.ok + ' fichier' + (r.ok > 1 ? 's' : '') + ' dans le dossier choisi.' + (skipped > 0 ? ' Les dossiers cochés ont été ignorés.' : ''));
+    }
+  };
+
+  // Crée un lien de partage par élément coché, puis ouvre le menu Android pour envoyer la liste des liens.
+  const bulkShare = async (days) => {
+    setBulkPanel(null);
+    const lines = [];
+    const r = await runEach(selectedList, 'Création des liens', async (it) => {
+      const res = it.kind === 'dir' ? await api.createFolderShareLink(it.path, days) : await api.createShareLink(it.id, days);
+      lines.push(it.name + ' : ' + res.url);
+    });
+    stopSelect();
+    report(r);
+    if (lines.length > 0) {
+      try {
+        await Share.share({ message: lines.join('\n') });
+      } catch (e) {
+        setError('Impossible de partager les liens.');
+      }
+    }
+  };
 
   if (showNas) {
     return <NasSpaceScreen onBack={() => setShowNas(false)} />;
@@ -318,11 +477,42 @@ export default function BrowserScreen({ onLock }) {
           returnKeyType="search"
           clearButtonMode="while-editing"
         />
-        {data.nasFree && data.nasTotal ? (
-          <Text style={{ color: COLORS.muted, fontSize: 13, marginTop: 6 }}>
-            Cloud : {data.cloudSize} sur {data.nasTotal} · NAS : {data.nasFree} libres
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
+          <Text style={{ flex: 1, color: COLORS.muted, fontSize: 13 }}>
+            {selecting
+              ? count + ' sélectionné' + (count > 1 ? 's' : '')
+              : data.nasFree && data.nasTotal
+                ? 'Cloud : ' + data.cloudSize + ' sur ' + data.nasTotal + ' · NAS : ' + data.nasFree + ' libres'
+                : ''}
           </Text>
-        ) : null}
+          {selecting ? (
+            <>
+              <TouchableOpacity
+                onPress={() => {
+                  const all = {};
+                  items.forEach((it) => {
+                    all[it.key] = it;
+                  });
+                  setSelected(all);
+                }}
+              >
+                <Text style={bar.link}>Tout</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={stopSelect}>
+                <Text style={bar.link}>Annuler</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <TouchableOpacity
+              onPress={() => {
+                setError('');
+                setSelecting(true);
+              }}
+            >
+              <Text style={bar.link}>☑️ Sélectionner</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {creating ? (
@@ -364,7 +554,7 @@ export default function BrowserScreen({ onLock }) {
         <FlatList
           data={items}
           keyExtractor={(it) => it.key}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + (selecting ? 90 : 16) }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -375,7 +565,7 @@ export default function BrowserScreen({ onLock }) {
             />
           }
           ListEmptyComponent={error ? null : <Text style={s.empty}>{query.trim() ? 'Aucun résultat.' : 'Ce dossier est vide.'}</Text>}
-          extraData={hoverKey + '|' + (dragFile ? dragFile.id : '')}
+          extraData={hoverKey + '|' + (dragFile ? dragFile.id : '') + '|' + selecting + '|' + Object.keys(selected).join(',')}
           scrollEnabled={!dragFile}
           renderItem={({ item }) =>
             item.kind === 'dir' ? (
@@ -390,11 +580,12 @@ export default function BrowserScreen({ onLock }) {
                 collapsable={false}
               >
                 <TouchableOpacity
-                  style={[s.row, hoverKey === 'd:' + item.path ? { backgroundColor: '#dbeafe' } : null]}
-                  onPress={() => load(item.path)}
-                  onLongPress={() => setFolderShare(item)}
+                  style={[s.row, hoverKey === 'd:' + item.path || selected[item.key] ? { backgroundColor: '#dbeafe' } : null]}
+                  onPress={() => (selecting ? toggle(item) : load(item.path))}
+                  onLongPress={selecting ? undefined : () => setFolderShare(item)}
                   delayLongPress={450}
                 >
+                  {selecting ? <Text style={{ fontSize: 22, marginRight: 10 }}>{selected[item.key] ? '☑️' : '⬜'}</Text> : null}
                   <View style={s.rowIcon}>
                     <Text style={s.rowIconText}>📁</Text>
                   </View>
@@ -410,9 +601,9 @@ export default function BrowserScreen({ onLock }) {
               </View>
             ) : (
               <TouchableOpacity
-                style={[s.row, dragFile && dragFile.id === item.id ? { opacity: 0.4 } : null]}
-                onPress={() => setFile(item)}
-                onLongPress={() => startDrag(item)}
+                style={[s.row, dragFile && dragFile.id === item.id ? { opacity: 0.4 } : null, selected[item.key] ? { backgroundColor: '#dbeafe' } : null]}
+                onPress={() => (selecting ? toggle(item) : setFile(item))}
+                onLongPress={selecting ? undefined : () => startDrag(item)}
                 delayLongPress={350}
                 onPressOut={() => {
                   if (dragRef.current && !capturingRef.current) {
@@ -420,6 +611,7 @@ export default function BrowserScreen({ onLock }) {
                   }
                 }}
               >
+                {selecting ? <Text style={{ fontSize: 22, marginRight: 10 }}>{selected[item.key] ? '☑️' : '⬜'}</Text> : null}
                 {item.thumb ? (
                   <Image source={api.thumbSource(item.id)} style={s.rowThumb} />
                 ) : (
@@ -462,6 +654,56 @@ export default function BrowserScreen({ onLock }) {
           </Text>
         </Animated.View>
       ) : null}
+
+      {selecting ? (
+        <View style={[bar.wrap, { paddingBottom: insets.bottom + 8 }]}>
+          {bulk ? <Text style={[s.rowMeta, { textAlign: 'center', marginBottom: 6 }]}>{bulk}</Text> : null}
+          <View style={bar.row}>
+            <TouchableOpacity style={bar.btn} onPress={() => setBulkPanel('move')} disabled={count === 0 || bulk !== ''}>
+              <Text style={bar.text}>Déplacer</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={bar.btn} onPress={bulkDelete} disabled={count === 0 || bulk !== ''}>
+              <Text style={bar.danger}>Supprimer</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={bar.btn} onPress={bulkDownload} disabled={count === 0 || bulk !== ''}>
+              <Text style={bar.text}>Télécharger</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={bar.btn} onPress={() => setBulkPanel('days')} disabled={count === 0 || bulk !== ''}>
+              <Text style={bar.text}>Partager</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
+      <Modal visible={bulkPanel === 'move'} animationType="slide" onRequestClose={() => setBulkPanel(null)}>
+        <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+          <FolderPicker
+            subtitle={count + ' élément' + (count > 1 ? 's' : '')}
+            chooseLabel="Déplacer dans"
+            onChoose={bulkMove}
+            onCancel={() => setBulkPanel(null)}
+          />
+        </View>
+      </Modal>
+
+      <Modal visible={bulkPanel === 'days'} transparent animationType="slide" onRequestClose={() => setBulkPanel(null)}>
+        <View style={s.overlay}>
+          <View style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}>
+            <Text style={s.sheetTitle}>Créer les liens de partage</Text>
+            <Text style={s.sheetMeta}>
+              {count} élément{count > 1 ? 's' : ''} · durée de validité des liens :
+            </Text>
+            {[1, 7, 30].map((d) => (
+              <TouchableOpacity key={d} style={s.sheetBtn} onPress={() => bulkShare(d)}>
+                <Text style={s.sheetBtnText}>{d === 1 ? '1 jour' : d + ' jours'}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity style={s.sheetBtn} onPress={() => setBulkPanel(null)}>
+              <Text style={s.sheetBtnText}>Annuler</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {folderShare ? (
         <FileSheet
