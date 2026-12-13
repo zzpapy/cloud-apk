@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Image, Linking, Share, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Linking, Share, Text, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
 import { COLORS } from '../config';
@@ -16,6 +16,8 @@ const send = {
   whatsapp: { backgroundColor: '#25d366', marginRight: 8 },
   sms: { backgroundColor: '#2563eb', marginRight: 8 },
   mail: { backgroundColor: '#6b7785' },
+  remove: { marginTop: 8, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fdecec' },
+  removeText: { color: '#d93025', fontSize: 15, fontWeight: '700' },
 };
 
 // Liste des liens de partage actifs : on peut les renvoyer par WhatsApp, SMS ou e-mail.
@@ -71,6 +73,25 @@ export default function ShareListScreen({ onBack }) {
     }
   };
 
+  const remove = (item) => {
+    Alert.alert('Supprimer ce lien ?', '« ' + item.name + ' » : le lien ne fonctionnera plus. Les fichiers restent dans ton cloud.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Supprimer',
+        style: 'destructive',
+        onPress: async () => {
+          setError('');
+          try {
+            await api.deleteShare(item.id);
+            setItems((cur) => (cur || []).filter((x) => x.id !== item.id));
+          } catch (e) {
+            setError(e.message);
+          }
+        },
+      },
+    ]);
+  };
+
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>
       <View style={s.header}>
@@ -118,6 +139,9 @@ export default function ShareListScreen({ onBack }) {
               </View>
               <TouchableOpacity style={[s.btnLight, { marginTop: 8 }]} onPress={() => sendOther(item)}>
                 <Text style={s.btnLightText}>Envoyer le lien…</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={send.remove} onPress={() => remove(item)}>
+                <Text style={send.removeText}>Supprimer le lien</Text>
               </TouchableOpacity>
             </View>
           )}

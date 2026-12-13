@@ -107,6 +107,10 @@ export function shareList() {
   return request('/api/shares');
 }
 
+export function deleteShare(id) {
+  return request('/api/shares/' + id + '/delete', { method: 'POST' });
+}
+
 export function trashList() {
   return request('/api/trash');
 }
