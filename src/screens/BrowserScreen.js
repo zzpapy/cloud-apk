@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   PanResponder,
   BackHandler,
   FlatList,
@@ -67,6 +68,11 @@ async function writeIntoFolder(dirUri, file, cacheUri) {
   }
 }
 
+// Empreinte de la liste affichée : sert à ne remplacer la liste que si quelque chose a changé.
+function listSignature(res) {
+  return JSON.stringify([(res.folders || []).map((f) => [f.path, f.count]), (res.files || []).map((f) => [f.id, f.name])]);
+}
+
 export default function BrowserScreen({ onLock }) {
   const insets = useInsets();
   const [path, setPath] = useState('');
@@ -90,6 +96,7 @@ export default function BrowserScreen({ onLock }) {
   const [query, setQuery] = useState(''); // recherche en cours
   const queryRef = useRef('');
   const reqRef = useRef(0);
+  const sigRef = useRef('');
   const searchTimer = useRef(null);
 
   // Glisser-déposer : appui long sur un fichier, puis on le fait glisser sur un dossier (ou sur « Retour »).
@@ -150,6 +157,7 @@ export default function BrowserScreen({ onLock }) {
       }
       setData({ parent: res.parent, folders: res.folders || [], files: res.files || [], nasFree: res.nasFree || null, nasTotal: res.nasTotal || null, cloudSize: res.cloudSize || '' });
       setPath(res.path || '');
+      sigRef.current = listSignature(res);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -166,6 +174,35 @@ export default function BrowserScreen({ onLock }) {
   const parentRef = useRef(data.parent);
   pathRef.current = path;
   parentRef.current = data.parent;
+
+  // La liste se met à jour toute seule (un fichier déposé ou envoyé d'ailleurs apparaît sans rien faire) :
+  // toutes les 10 secondes, appli ouverte, sauf pendant une action (sélection, envoi, déplacement, fenêtre ouverte…).
+  const busyRef = useRef(false);
+  busyRef.current =
+    loading || selecting || !!uploads || !!file || !!bulkPanel || bulk !== '' || !!folderShare || !!dragFile || creating || folderBusy || showTrash || showShares || showNas;
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      if (AppState.currentState !== 'active' || busyRef.current) {
+        return;
+      }
+      const reqId = reqRef.current;
+      try {
+        const res = await api.list(pathRef.current, queryRef.current);
+        if (reqId !== reqRef.current || busyRef.current) {
+          return; // l'utilisateur a navigué ou commencé une action entre-temps
+        }
+        const sig = listSignature(res);
+        if (sig === sigRef.current) {
+          return;
+        }
+        sigRef.current = sig;
+        setData({ parent: res.parent, folders: res.folders || [], files: res.files || [], nasFree: res.nasFree || null, nasTotal: res.nasTotal || null, cloudSize: res.cloudSize || '' });
+      } catch (e) {
+        // réseau coupé : on réessaie au prochain tour, sans message
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Le bouton retour d'Android remonte d'un dossier ; à la racine il quitte l'appli.
   useEffect(() => {
