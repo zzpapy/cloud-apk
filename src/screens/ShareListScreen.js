@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Linking, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
+import FolderPicker from '../components/FolderPicker';
 import { COLORS } from '../config';
 import { formatDate } from '../format';
 import { useInsets } from '../insets';
@@ -34,6 +35,7 @@ export default function ShareListScreen({ onBack }) {
   const [error, setError] = useState('');
   const [watching, setWatching] = useState(false);
   const [watchBusy, setWatchBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -72,11 +74,40 @@ export default function ShareListScreen({ onBack }) {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
+      if (picking) {
+        setPicking(false);
+      } else {
+        onBack();
+      }
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, picking]);
+
+  // Nouveau lien de dépôt : on choisit le dossier, puis la durée.
+  const createDeposit = async (folder, days) => {
+    setError('');
+    try {
+      await api.createDepositLink(folder, days);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const chooseFolder = (folder) => {
+    setPicking(false);
+    if (!folder) {
+      setError('Choisis un dossier précis : un lien de dépôt ne peut pas viser la racine de Mon cloud.');
+      return;
+    }
+    const name = folder.split('/').pop();
+    Alert.alert('Durée du lien', '« ' + name + ' »', [
+      { text: '1 jour', onPress: () => createDeposit(folder, 1) },
+      { text: '7 jours', onPress: () => createDeposit(folder, 7) },
+      { text: '30 jours', onPress: () => createDeposit(folder, 30) },
+    ]);
+  };
 
   const sendVia = async (item, kind) => {
     const text = (item.kind === 'deposit' ? 'Dépose tes fichiers dans « ' : 'Voici « ') + item.name + ' » : ' + item.url;
@@ -122,6 +153,19 @@ export default function ShareListScreen({ onBack }) {
     ]);
   };
 
+  if (picking) {
+    return (
+      <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+        <FolderPicker
+          subtitle="Les personnes qui ont le lien pourront envoyer des fichiers dans ce dossier, sans compte."
+          chooseLabel="Lien de dépôt pour"
+          onChoose={chooseFolder}
+          onCancel={() => setPicking(false)}
+        />
+      </View>
+    );
+  }
+
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>
       <View style={s.header}>
@@ -141,6 +185,12 @@ export default function ShareListScreen({ onBack }) {
           </Text>
         </View>
         <Switch value={watching} onValueChange={toggleWatch} disabled={watchBusy} />
+      </View>
+
+      <View style={{ paddingHorizontal: 12, marginTop: 10 }}>
+        <TouchableOpacity style={s.btn} onPress={() => setPicking(true)}>
+          <Text style={s.btnText}>＋ Nouveau lien de dépôt</Text>
+        </TouchableOpacity>
       </View>
 
       {error ? <Text style={s.error}>{error}</Text> : null}
