@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { BASE_URL } from './config';
+import { refresh as refreshWatch } from './watch';
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -19,6 +20,7 @@ export function setToken(value) {
   const file = FileSystem.documentDirectory + 'provider.json';
   if (value) {
     FileSystem.writeAsStringAsync(file, JSON.stringify({ base: BASE_URL, token: value })).catch(() => {});
+    refreshWatch(value);
   } else {
     FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {});
   }

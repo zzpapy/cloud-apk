@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Linking, Share, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Linking, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
 import { COLORS } from '../config';
@@ -7,6 +7,7 @@ import { formatDate } from '../format';
 import { useInsets } from '../insets';
 import { ICON_MAIL, ICON_SMS, ICON_WHATSAPP } from '../icons';
 import { s } from '../styles';
+import * as watch from '../watch';
 
 const send = {
   row: { flexDirection: 'row', marginTop: 10 },
@@ -20,11 +21,19 @@ const send = {
   removeText: { color: '#d93025', fontSize: 15, fontWeight: '700' },
 };
 
+const alertBox = {
+  box: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.card, marginHorizontal: 12, marginTop: 10, padding: 14, borderRadius: 14 },
+  title: { color: COLORS.text, fontSize: 15, fontWeight: '700' },
+  hint: { color: COLORS.muted, fontSize: 12, marginTop: 3 },
+};
+
 // Liste des liens de partage actifs : on peut les renvoyer par WhatsApp, SMS ou e-mail.
 export default function ShareListScreen({ onBack }) {
   const insets = useInsets();
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
+  const [watching, setWatching] = useState(false);
+  const [watchBusy, setWatchBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -39,6 +48,27 @@ export default function ShareListScreen({ onBack }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    watch.isEnabled().then(setWatching);
+  }, []);
+
+  const toggleWatch = async (value) => {
+    setError('');
+    setWatchBusy(true);
+    try {
+      if (value) {
+        await watch.enable();
+      } else {
+        await watch.disable();
+      }
+      setWatching(await watch.isEnabled());
+    } catch (e) {
+      setError(e.message || "Impossible de changer l'alerte.");
+      setWatching(await watch.isEnabled());
+    }
+    setWatchBusy(false);
+  };
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -101,6 +131,16 @@ export default function ShareListScreen({ onBack }) {
         <Text style={s.headerTitle} numberOfLines={1}>
           Mes liens
         </Text>
+      </View>
+
+      <View style={alertBox.box}>
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <Text style={alertBox.title}>Alerte de dépôt</Text>
+          <Text style={alertBox.hint}>
+            Une notification à chaque envoi reçu via un lien de dépôt (vérifié toutes les minutes). Une petite icône reste affichée en haut de l'écran tant que l'alerte est active.
+          </Text>
+        </View>
+        <Switch value={watching} onValueChange={toggleWatch} disabled={watchBusy} />
       </View>
 
       {error ? <Text style={s.error}>{error}</Text> : null}
