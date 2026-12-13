@@ -45,7 +45,7 @@ const send = {
 export default function BrowserScreen({ onLock }) {
   const insets = useInsets();
   const [path, setPath] = useState('');
-  const [data, setData] = useState({ parent: null, folders: [], files: [], nasFree: null });
+  const [data, setData] = useState({ parent: null, folders: [], files: [], nasFree: null, nasTotal: null, cloudSize: '' });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -113,7 +113,7 @@ export default function BrowserScreen({ onLock }) {
       if (reqId !== reqRef.current) {
         return; // une réponse plus récente a pris la place
       }
-      setData({ parent: res.parent, folders: res.folders || [], files: res.files || [], nasFree: res.nasFree || null });
+      setData({ parent: res.parent, folders: res.folders || [], files: res.files || [], nasFree: res.nasFree || null, nasTotal: res.nasTotal || null, cloudSize: res.cloudSize || '' });
       setPath(res.path || '');
     } catch (e) {
       setError(e.message);
@@ -309,8 +309,10 @@ export default function BrowserScreen({ onLock }) {
           returnKeyType="search"
           clearButtonMode="while-editing"
         />
-        {data.nasFree ? (
-          <Text style={{ color: COLORS.muted, fontSize: 13, marginTop: 6 }}>NAS : {data.nasFree} libres</Text>
+        {data.nasFree && data.nasTotal ? (
+          <Text style={{ color: COLORS.muted, fontSize: 13, marginTop: 6 }}>
+            Cloud : {data.cloudSize} sur {data.nasTotal} · NAS : {data.nasFree} libres
+          </Text>
         ) : null}
       </View>
 
