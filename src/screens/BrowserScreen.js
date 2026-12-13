@@ -526,6 +526,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
   const [error, setError] = useState('');
   const [link, setLink] = useState(null);
 
+  // Ouvre le fichier avec l'application par défaut du téléphone (il est d'abord téléchargé dans le cache).
   const download = async () => {
     setBusy('download');
     setError('');
@@ -557,6 +558,25 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
         await Sharing.shareAsync(uri, { mimeType: file.mime, dialogTitle: file.name });
       } else {
         setError('Aucune application ne peut ouvrir ce fichier.');
+      }
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  // Télécharge le fichier puis ouvre le menu Android « Enregistrer dans… » pour choisir où le ranger.
+  const save = async () => {
+    setBusy('download');
+    setError('');
+    setProgress(0);
+    try {
+      const uri = await api.downloadFile(file, setProgress);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: file.mime, dialogTitle: 'Enregistrer ' + file.name });
+      } else {
+        setError("Le menu d'enregistrement n'est pas disponible sur ce téléphone.");
       }
     } catch (e) {
       setError(e.message);
@@ -725,7 +745,10 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
           {view === 'menu' && !isFolder ? (
             <>
               <TouchableOpacity style={s.sheetBtn} onPress={download} disabled={busy !== ''}>
-                <Text style={s.sheetBtnPrimary}>Télécharger / ouvrir</Text>
+                <Text style={s.sheetBtnPrimary}>Ouvrir</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={save} disabled={busy !== ''}>
+                <Text style={s.sheetBtnText}>Télécharger</Text>
               </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={() => setView('days')} disabled={busy !== ''}>
                 <Text style={s.sheetBtnText}>Créer un lien de partage</Text>
