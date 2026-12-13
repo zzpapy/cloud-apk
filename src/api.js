@@ -82,6 +82,10 @@ export function list(path, q) {
   return request('/api/list?d=' + encodeURIComponent(path || '') + (q ? '&q=' + encodeURIComponent(q) : ''));
 }
 
+export function nasSpace(refresh) {
+  return request('/api/nas-space' + (refresh ? '?refresh=1' : ''));
+}
+
 export async function allFolders() {
   const data = await request('/api/folders');
   return data.folders || [];

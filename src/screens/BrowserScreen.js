@@ -25,6 +25,7 @@ import * as api from '../api';
 import { useInsets } from '../insets';
 import UploadPanel from '../components/UploadPanel';
 import FolderPicker from '../components/FolderPicker';
+import NasSpaceScreen from './NasSpaceScreen';
 import ShareListScreen from './ShareListScreen';
 import TrashScreen from './TrashScreen';
 import { COLORS } from '../config';
@@ -53,6 +54,7 @@ export default function BrowserScreen({ onLock }) {
   const [uploads, setUploads] = useState(null); // fichiers choisis à envoyer
   const [showTrash, setShowTrash] = useState(false);
   const [showShares, setShowShares] = useState(false);
+  const [showNas, setShowNas] = useState(false);
   const [query, setQuery] = useState(''); // recherche en cours
   const queryRef = useRef('');
   const reqRef = useRef(0);
@@ -207,6 +209,10 @@ export default function BrowserScreen({ onLock }) {
   };
   dropRef.current = dropFile;
 
+  if (showNas) {
+    return <NasSpaceScreen onBack={() => setShowNas(false)} />;
+  }
+
   if (showShares) {
     return <ShareListScreen onBack={() => setShowShares(false)} />;
   }
@@ -285,6 +291,9 @@ export default function BrowserScreen({ onLock }) {
           }}
         >
           <Text style={s.iconBtnText}>📁＋</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.iconBtn} onPress={() => setShowNas(true)}>
+          <Text style={s.iconBtnText}>💽</Text>
         </TouchableOpacity>
         <TouchableOpacity style={s.iconBtn} onPress={() => setShowShares(true)}>
           <Text style={s.iconBtnText}>🔗</Text>
