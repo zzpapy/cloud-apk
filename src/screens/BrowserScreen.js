@@ -463,7 +463,21 @@ export default function BrowserScreen({ onLock }) {
         </Animated.View>
       ) : null}
 
-      {folderShare ? <FileSheet file={folderShare} isFolder onClose={() => setFolderShare(null)} /> : null}
+      {folderShare ? (
+        <FileSheet
+          file={folderShare}
+          isFolder
+          onClose={() => setFolderShare(null)}
+          onDeleted={() => {
+            setFolderShare(null);
+            load(path, true);
+          }}
+          onMoved={() => {
+            setFolderShare(null);
+            load(path, true);
+          }}
+        />
+      ) : null}
 
       {file ? (
         <FileSheet
@@ -573,7 +587,11 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
     setBusy('delete');
     setError('');
     try {
-      await api.deleteFile(file.id);
+      if (isFolder) {
+        await api.deleteFolder(file.path);
+      } else {
+        await api.deleteFile(file.id);
+      }
       onDeleted();
     } catch (e) {
       setError(e.message);
@@ -589,7 +607,11 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
     setBusy('move');
     setError('');
     try {
-      await api.moveFile(file.id, dest, mode);
+      if (isFolder) {
+        await api.moveFolder(file.path, dest);
+      } else {
+        await api.moveFile(file.id, dest, mode);
+      }
       onMoved();
     } catch (e) {
       setBusy('');
@@ -688,6 +710,12 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
               >
                 <Text style={s.sheetBtnText}>Lien de dépôt (recevoir des fichiers)</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('move')}>
+                <Text style={s.sheetBtnText}>Déplacer vers…</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.sheetBtn} onPress={() => setView('delete')}>
+                <Text style={s.sheetBtnDanger}>Supprimer</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={s.sheetBtn} onPress={onClose}>
                 <Text style={s.sheetBtnText}>Fermer</Text>
               </TouchableOpacity>
@@ -716,7 +744,7 @@ function FileSheet({ file, onClose, onDeleted, onMoved, isFolder }) {
 
           {view === 'delete' ? (
             <>
-              <Text style={s.sheetMeta}>Mettre ce fichier à la corbeille ? Tu pourras le restaurer depuis le site.</Text>
+              <Text style={s.sheetMeta}>{isFolder ? 'Mettre ce dossier et son contenu à la corbeille ? Tu pourras le restaurer depuis le site.' : 'Mettre ce fichier à la corbeille ? Tu pourras le restaurer depuis le site.'}</Text>
               <TouchableOpacity style={s.sheetBtn} onPress={remove} disabled={busy !== ''}>
                 <Text style={s.sheetBtnDanger}>{busy === 'delete' ? 'Suppression…' : 'Mettre à la corbeille'}</Text>
               </TouchableOpacity>

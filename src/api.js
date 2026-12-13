@@ -103,6 +103,14 @@ export function moveFile(id, dest, mode) {
   return request('/api/files/' + id + '/move', { method: 'POST', body: { dest: dest || '', mode: mode || '' } });
 }
 
+export function deleteFolder(path) {
+  return request('/api/folders/delete', { method: 'POST', body: { path } });
+}
+
+export function moveFolder(path, dest) {
+  return request('/api/folders/move', { method: 'POST', body: { path, dest: dest || '' } });
+}
+
 export function shareList() {
   return request('/api/shares');
 }
