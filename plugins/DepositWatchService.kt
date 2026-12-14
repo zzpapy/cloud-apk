@@ -115,6 +115,14 @@ class DepositWatchService : Service() {
                                 showDisk(disk.optString("text", "Le disque du NAS est presque plein."))
                             }
                         }
+                        // Rappels d'agenda : une notification par événement (le serveur ne renvoie chaque rappel qu'une fois).
+                        val reminders = json.optJSONArray("reminders")
+                        if (reminders != null) {
+                            for (i in 0 until reminders.length()) {
+                                val r = reminders.getJSONObject(i)
+                                showReminder(r.optLong("id"), r.optString("title"), r.optString("text"))
+                            }
+                        }
                     }
                 } finally {
                     conn.disconnect()
@@ -198,6 +206,20 @@ class DepositWatchService : Service() {
             .build()
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(DISK_ID, notification)
+    }
+
+    private fun showReminder(id: Long, title: String, text: String) {
+        val notification = NotificationCompat.Builder(this, CH_DEPOSIT)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(if (title.isEmpty()) "Rappel" else title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp())
+            .build()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(200000 + (id % 100000).toInt(), notification)
     }
 
     private fun showInfo(title: String, text: String) {

@@ -29,6 +29,7 @@ import UploadPanel from '../components/UploadPanel';
 import FolderPicker from '../components/FolderPicker';
 import NasSpaceScreen from './NasSpaceScreen';
 import ShareListScreen from './ShareListScreen';
+import AgendaScreen from './AgendaScreen';
 import TrashScreen from './TrashScreen';
 import { COLORS } from '../config';
 import { formatDate, formatSize, iconFor } from '../format';
@@ -85,6 +86,7 @@ export default function BrowserScreen({ onLock }) {
   const [uploads, setUploads] = useState(null); // fichiers choisis à envoyer
   const [showTrash, setShowTrash] = useState(false);
   const [showShares, setShowShares] = useState(false);
+  const [showAgenda, setShowAgenda] = useState(false);
   const [showNas, setShowNas] = useState(false);
   const [selecting, setSelecting] = useState(false); // mode sélection multiple
   const [selected, setSelected] = useState({}); // éléments cochés, par clé
@@ -180,7 +182,7 @@ export default function BrowserScreen({ onLock }) {
   // toutes les 10 secondes, appli ouverte, sauf pendant une action (sélection, envoi, déplacement, fenêtre ouverte…).
   const busyRef = useRef(false);
   busyRef.current =
-    loading || selecting || !!uploads || !!file || !!bulkPanel || bulk !== '' || !!folderShare || !!dragFile || creating || folderBusy || showTrash || showShares || showNas;
+    loading || selecting || !!uploads || !!file || !!bulkPanel || bulk !== '' || !!folderShare || !!dragFile || creating || folderBusy || showTrash || showShares || showAgenda || showNas;
   useEffect(() => {
     const timer = setInterval(async () => {
       if (AppState.currentState !== 'active' || busyRef.current) {
@@ -435,6 +437,10 @@ export default function BrowserScreen({ onLock }) {
     return <ShareListScreen onBack={() => setShowShares(false)} />;
   }
 
+  if (showAgenda) {
+    return <AgendaScreen onBack={() => setShowAgenda(false)} />;
+  }
+
   if (showTrash) {
     return (
       <TrashScreen
@@ -512,6 +518,9 @@ export default function BrowserScreen({ onLock }) {
         </TouchableOpacity>
         <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowNas(true)}>
           <Text style={s.iconBtnText}>💽</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowAgenda(true)} accessibilityLabel="Agenda">
+          <Text style={s.iconBtnText}>📅</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[s.iconBtn, { marginHorizontal: 5 }]} onPress={() => setShowShares(true)}>
           <Text style={s.iconBtnText}>🔗</Text>

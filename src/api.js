@@ -129,6 +129,18 @@ export function deleteShare(id) {
   return request('/api/shares/' + id + '/delete', { method: 'POST' });
 }
 
+export function agendaList() {
+  return request('/api/agenda');
+}
+
+export function agendaSave(id, event) {
+  return request(id ? '/api/agenda/' + id : '/api/agenda', { method: 'POST', body: event });
+}
+
+export function agendaDelete(id) {
+  return request('/api/agenda/' + id + '/delete', { method: 'POST' });
+}
+
 export function trashList() {
   return request('/api/trash');
 }
