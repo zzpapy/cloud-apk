@@ -130,6 +130,12 @@ class DepositWatchService : Service() {
             } catch (e: Exception) {
                 // pas de réseau ou serveur injoignable : on réessaie à la prochaine minute
             }
+            // Rendez-vous ajoutés à l'agenda « Mon cloud » du téléphone : envoyés à l'agenda du cloud.
+            try {
+                CalendarBridge.sync(this, watch.base, watch.token)
+            } catch (e: Exception) {
+                // permission agenda refusée ou serveur injoignable : on réessaie à la prochaine minute
+            }
             try {
                 Thread.sleep(POLL_MS)
             } catch (e: InterruptedException) {

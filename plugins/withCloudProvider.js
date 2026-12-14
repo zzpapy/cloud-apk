@@ -6,12 +6,14 @@ const PACKAGE = 'com.zzpapy.cloud';
 const PROVIDER = PACKAGE + '.CloudDocumentsProvider';
 const WATCH_SERVICE = PACKAGE + '.DepositWatchService';
 const WATCH_ACTIVITY = PACKAGE + '.WatchActivity';
-const KOTLIN_FILES = ['CloudDocumentsProvider.kt', 'DepositWatchService.kt', 'WatchActivity.kt'];
+const KOTLIN_FILES = ['CloudDocumentsProvider.kt', 'DepositWatchService.kt', 'WatchActivity.kt', 'CalendarBridge.kt'];
 const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
   'android.permission.POST_NOTIFICATIONS',
   'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.READ_CALENDAR',
+  'android.permission.WRITE_CALENDAR',
 ];
 
 // Ajoute « Mon cloud » au sélecteur de fichiers d'Android (fournisseur Kotlin) et la surveillance des

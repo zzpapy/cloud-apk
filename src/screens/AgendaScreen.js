@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
 import { COLORS } from '../config';
@@ -18,6 +18,10 @@ const REMINDERS = [
   { value: 1440, label: '1 jour' },
 ];
 
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const WEEK = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
 const f = {
   label: { color: COLORS.muted, fontSize: 13, marginTop: 12, marginBottom: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap' },
@@ -25,24 +29,33 @@ const f = {
   chipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   chipText: { color: COLORS.text, fontSize: 14 },
   chipTextOn: { color: COLORS.primaryText, fontWeight: '700' },
-  day: { color: COLORS.muted, fontSize: 13, fontWeight: '700', marginTop: 14, marginBottom: 6, marginHorizontal: 12, textTransform: 'capitalize' },
-  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.card, marginHorizontal: 12, marginBottom: 6, padding: 12, borderRadius: 12 },
+  monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, marginTop: 10 },
+  monthTitle: { color: COLORS.text, fontSize: 18, fontWeight: '700', textTransform: 'capitalize', flex: 1, textAlign: 'center' },
+  weekRow: { flexDirection: 'row', paddingHorizontal: 8, marginTop: 12 },
+  weekCell: { width: '14.2857%', alignItems: 'center' },
+  weekText: { color: COLORS.muted, fontSize: 13, fontWeight: '700' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8, marginTop: 4 },
+  cellBox: { width: '14.2857%', padding: 2 },
+  cell: { height: 56, borderRadius: 10, backgroundColor: COLORS.card, alignItems: 'center', paddingTop: 6 },
+  cellOut: { opacity: 0.4 },
+  cellToday: { borderWidth: 2, borderColor: COLORS.primary },
+  cellNum: { color: COLORS.text, fontSize: 16, fontWeight: '600' },
+  dots: { flexDirection: 'row', marginTop: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.primary, marginHorizontal: 1 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: COLORS.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '88%' },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6 },
+  sheetTitle: { color: COLORS.text, fontSize: 17, fontWeight: '700', flex: 1, textTransform: 'capitalize' },
+  evRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  evTime: { color: COLORS.text, fontSize: 18, fontWeight: '700' },
 };
 
-// « 2026-12-14 » -> « 14/12/2026 »
-function toDisplay(iso) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
-  return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
+function pad(n) {
+  return String(n).padStart(2, '0');
 }
 
-// « 14/12/2026 » (ou 14/12/26, 14-12-2026) -> « 2026-12-14 », ou '' si invalide.
-function toIso(text) {
-  const m = /^\s*(\d{1,2})[/.\- ](\d{1,2})[/.\- ](\d{2}|\d{4})\s*$/.exec(text || '');
-  if (!m) {
-    return '';
-  }
-  const year = m[3].length === 2 ? '20' + m[3] : m[3];
-  return year + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+function iso(y, m, d) {
+  return y + '-' + pad(m + 1) + '-' + pad(d);
 }
 
 // « 9:5 », « 930 », « 9h30 » -> « 09:30 » ; '' si vide ; null si invalide.
@@ -55,17 +68,25 @@ function cleanTime(text) {
   return m ? m[1].padStart(2, '0') + ':' + m[2] : null;
 }
 
-function todayDisplay() {
-  const d = new Date();
-  return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+// « 2026-12-14 » -> « lundi 14 décembre 2026 »
+function dayLabel(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return DAYS[new Date(y, m - 1, d).getDay()] + ' ' + d + ' ' + MONTHS[m - 1] + ' ' + y;
 }
 
-// Agenda : événements à venir, ajout / modification, rappel par notification (via l'alerte de dépôt).
+const EMPTY_FORM = { id: null, title: '', start: '', end: '', remind: 15 };
+
+// Agenda : calendrier du mois ; on touche un jour pour voir ses événements et en ajouter.
 export default function AgendaScreen({ onBack }) {
   const insets = useInsets();
+  const now = new Date();
+  const todayIso = iso(now.getFullYear(), now.getMonth(), now.getDate());
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth());
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState(null); // null = liste ; sinon formulaire { id, title, date, start, end, remind }
+  const [selected, setSelected] = useState(null); // « 2026-12-14 » quand la fenêtre du jour est ouverte
+  const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -83,38 +104,59 @@ export default function AgendaScreen({ onBack }) {
     load();
   }, [load]);
 
+  // Autorisation d'accès à l'agenda du téléphone : sert à l'agenda « Mon cloud » proposé aux autres applis.
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.READ_CALENDAR, PermissionsAndroid.PERMISSIONS.WRITE_CALENDAR]).catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (form) {
-        setForm(null);
-      } else {
-        onBack();
-      }
+      onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack, form]);
+  }, [onBack]);
 
-  const openNew = () => {
-    setError('');
-    setForm({ id: null, title: '', date: todayDisplay(), start: '', end: '', remind: 15 });
+  const byDay = {};
+  for (const it of items || []) {
+    (byDay[it.date] = byDay[it.date] || []).push(it);
+  }
+
+  const shift = (delta) => {
+    const d = new Date(year, month + delta, 1);
+    setYear(d.getFullYear());
+    setMonth(d.getMonth());
   };
 
-  const openEdit = (item) => {
+  const goToday = () => {
+    setYear(now.getFullYear());
+    setMonth(now.getMonth());
+  };
+
+  const openDay = (day) => {
     setError('');
-    setForm({ id: item.id, title: item.title, date: toDisplay(item.date), start: item.start, end: item.end || '', remind: item.remind });
+    setForm(EMPTY_FORM);
+    setSelected(day);
+  };
+
+  const closeDay = () => {
+    setSelected(null);
+    setForm(EMPTY_FORM);
+    setError('');
+  };
+
+  const editItem = (item) => {
+    setError('');
+    setForm({ id: item.id, title: item.title, start: item.start, end: item.end || '', remind: item.remind });
   };
 
   const save = async () => {
-    const date = toIso(form.date);
     const start = cleanTime(form.start);
     const end = cleanTime(form.end);
     if (form.title.trim() === '') {
       setError("Donne un titre à l'événement.");
-      return;
-    }
-    if (!date) {
-      setError('La date doit ressembler à 24/12/2026.');
       return;
     }
     if (!start) {
@@ -128,8 +170,8 @@ export default function AgendaScreen({ onBack }) {
     setBusy(true);
     setError('');
     try {
-      await api.agendaSave(form.id, { title: form.title.trim(), date, start, end, remind: form.remind });
-      setForm(null);
+      await api.agendaSave(form.id, { title: form.title.trim(), date: selected, start, end, remind: form.remind });
+      setForm(EMPTY_FORM);
       await load();
     } catch (e) {
       setError(e.message);
@@ -149,6 +191,9 @@ export default function AgendaScreen({ onBack }) {
           try {
             await api.agendaDelete(item.id);
             setItems((cur) => (cur || []).filter((x) => x.id !== item.id));
+            if (form.id === item.id) {
+              setForm(EMPTY_FORM);
+            }
           } catch (e) {
             setError(e.message);
           }
@@ -157,53 +202,18 @@ export default function AgendaScreen({ onBack }) {
     ]);
   };
 
-  if (form) {
-    return (
-      <KeyboardAvoidingView style={[s.screen, { paddingTop: insets.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.header}>
-          <TouchableOpacity style={s.iconBtn} onPress={() => setForm(null)}>
-            <Text style={s.iconBtnText}>‹ Retour</Text>
-          </TouchableOpacity>
-          <Text style={s.headerTitle} numberOfLines={1}>
-            {form.id ? "Modifier l'événement" : 'Nouvel événement'}
-          </Text>
-        </View>
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 30 }} keyboardShouldPersistTaps="handled">
-          <Text style={f.label}>Titre</Text>
-          <TextInput style={s.input} placeholder="Ex. Rendez-vous dentiste" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} maxLength={150} />
-          <Text style={f.label}>Date</Text>
-          <TextInput style={s.input} placeholder="JJ/MM/AAAA, ex. 24/12/2026" value={form.date} onChangeText={(v) => setForm({ ...form, date: v })} keyboardType="numbers-and-punctuation" />
-          <Text style={f.label}>Heure de début</Text>
-          <TextInput style={s.input} placeholder="HH:MM, ex. 14:30" value={form.start} onChangeText={(v) => setForm({ ...form, start: v })} keyboardType="numbers-and-punctuation" />
-          <Text style={f.label}>Heure de fin (facultatif)</Text>
-          <TextInput style={s.input} placeholder="HH:MM, ex. 15:30" value={form.end} onChangeText={(v) => setForm({ ...form, end: v })} keyboardType="numbers-and-punctuation" />
-          <Text style={f.label}>Rappel sur le téléphone</Text>
-          <View style={f.chips}>
-            {REMINDERS.map((r) => (
-              <TouchableOpacity key={String(r.value)} style={[f.chip, form.remind === r.value ? f.chipOn : null]} onPress={() => setForm({ ...form, remind: r.value })}>
-                <Text style={[f.chipText, form.remind === r.value ? f.chipTextOn : null]}>{r.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          {error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
-          <TouchableOpacity style={[s.btn, { marginTop: 16 }]} onPress={save} disabled={busy}>
-            {busy ? <ActivityIndicator color={COLORS.primaryText} /> : <Text style={s.btnText}>Enregistrer</Text>}
-          </TouchableOpacity>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    );
+  // Grille du mois, semaine commençant le lundi.
+  const first = new Date(year, month, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const total = Math.ceil((lead + daysInMonth) / 7) * 7;
+  const cells = [];
+  for (let i = 0; i < total; i++) {
+    const d = new Date(year, month, 1 - lead + i);
+    cells.push({ key: i, date: iso(d.getFullYear(), d.getMonth(), d.getDate()), num: d.getDate(), out: d.getMonth() !== month });
   }
 
-  // La liste est regroupée par jour.
-  const rows = [];
-  let lastDate = '';
-  for (const it of items || []) {
-    if (it.date !== lastDate) {
-      rows.push({ key: 'd' + it.date, day: it.label });
-      lastDate = it.date;
-    }
-    rows.push({ key: 'e' + it.id, item: it });
-  }
+  const dayItems = selected ? byDay[selected] || [] : [];
 
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>
@@ -216,43 +226,115 @@ export default function AgendaScreen({ onBack }) {
         </Text>
       </View>
 
-      <View style={{ paddingHorizontal: 12, marginTop: 10 }}>
-        <TouchableOpacity style={s.btn} onPress={openNew}>
-          <Text style={s.btnText}>＋ Nouvel événement</Text>
+      <View style={f.monthBar}>
+        <TouchableOpacity style={s.iconBtn} onPress={() => shift(-1)} accessibilityLabel="Mois précédent">
+          <Text style={s.iconBtnText}>‹</Text>
+        </TouchableOpacity>
+        <Text style={f.monthTitle}>
+          {MONTHS[month]} {year}
+        </Text>
+        <TouchableOpacity style={s.iconBtn} onPress={() => shift(1)} accessibilityLabel="Mois suivant">
+          <Text style={s.iconBtnText}>›</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={{ alignItems: 'center' }}>
+        <TouchableOpacity style={s.iconBtn} onPress={goToday}>
+          <Text style={s.iconBtnText}>Aujourd'hui</Text>
         </TouchableOpacity>
       </View>
 
-      {error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
+      <View style={f.weekRow}>
+        {WEEK.map((w, i) => (
+          <View key={i} style={f.weekCell}>
+            <Text style={f.weekText}>{w}</Text>
+          </View>
+        ))}
+      </View>
 
       {items === null ? (
         <ActivityIndicator style={{ marginTop: 30 }} color={COLORS.primary} />
       ) : (
-        <FlatList
-          data={rows}
-          keyExtractor={(r) => r.key}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
-          ListEmptyComponent={<Text style={s.empty}>Aucun événement à venir.</Text>}
-          renderItem={({ item: r }) =>
-            r.day ? (
-              <Text style={f.day}>{r.day}</Text>
-            ) : (
-              <TouchableOpacity style={f.card} onPress={() => openEdit(r.item)} onLongPress={() => remove(r.item)}>
-                <View style={s.rowBody}>
-                  <Text style={s.rowName}>{r.item.title}</Text>
-                  <Text style={s.rowMeta}>
-                    {r.item.start}
-                    {r.item.end ? ' – ' + r.item.end : ''}
-                    {r.item.remindLabel ? '  ·  🔔 ' + r.item.remindLabel : ''}
-                  </Text>
-                </View>
-                <TouchableOpacity style={s.iconBtn} onPress={() => remove(r.item)} accessibilityLabel="Supprimer">
-                  <Text style={s.iconBtnText}>🗑️</Text>
+        <View style={f.grid}>
+          {cells.map((c) => {
+            const n = (byDay[c.date] || []).length;
+            return (
+              <View key={c.key} style={f.cellBox}>
+                <TouchableOpacity style={[f.cell, c.out ? f.cellOut : null, c.date === todayIso ? f.cellToday : null]} onPress={() => openDay(c.date)}>
+                  <Text style={f.cellNum}>{c.num}</Text>
+                  {n > 0 ? (
+                    <View style={f.dots}>
+                      {Array.from({ length: Math.min(n, 3) }).map((_, i) => (
+                        <View key={i} style={f.dot} />
+                      ))}
+                    </View>
+                  ) : null}
                 </TouchableOpacity>
-              </TouchableOpacity>
-            )
-          }
-        />
+              </View>
+            );
+          })}
+        </View>
       )}
+
+      {error && !selected ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
+
+      <Modal visible={selected !== null} transparent animationType="slide" onRequestClose={closeDay}>
+        <KeyboardAvoidingView style={f.overlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeDay} />
+          <View style={[f.sheet, { paddingBottom: insets.bottom }]}>
+            <View style={f.sheetHead}>
+              <Text style={f.sheetTitle}>{selected ? dayLabel(selected) : ''}</Text>
+              <TouchableOpacity style={s.iconBtn} onPress={closeDay}>
+                <Text style={s.iconBtnText}>Fermer</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
+              {dayItems.map((it) => (
+                <View key={it.id} style={f.evRow}>
+                  <TouchableOpacity style={{ flex: 1 }} onPress={() => editItem(it)}>
+                    <Text style={f.evTime}>
+                      {it.start}
+                      {it.end ? ' – ' + it.end : ''}
+                    </Text>
+                    <Text style={s.rowName}>{it.title}</Text>
+                    {it.remindLabel ? <Text style={s.rowMeta}>🔔 {it.remindLabel} avant</Text> : null}
+                  </TouchableOpacity>
+                  <TouchableOpacity style={s.iconBtn} onPress={() => editItem(it)}>
+                    <Text style={s.iconBtnText}>Modifier</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={s.iconBtn} onPress={() => remove(it)} accessibilityLabel="Supprimer">
+                    <Text style={s.iconBtnText}>🗑️</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+
+              <Text style={[f.sheetTitle, { marginTop: 14, textTransform: 'none' }]}>{form.id ? "Modifier l'événement" : 'Nouvel événement'}</Text>
+              <Text style={f.label}>Titre</Text>
+              <TextInput style={s.input} placeholder="Ex. Rendez-vous dentiste" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} maxLength={150} />
+              <Text style={f.label}>Heure de début</Text>
+              <TextInput style={s.input} placeholder="HH:MM, ex. 14:30" value={form.start} onChangeText={(v) => setForm({ ...form, start: v })} keyboardType="numbers-and-punctuation" />
+              <Text style={f.label}>Heure de fin (facultatif)</Text>
+              <TextInput style={s.input} placeholder="HH:MM, ex. 15:30" value={form.end} onChangeText={(v) => setForm({ ...form, end: v })} keyboardType="numbers-and-punctuation" />
+              <Text style={f.label}>Rappel sur le téléphone</Text>
+              <View style={f.chips}>
+                {REMINDERS.map((r) => (
+                  <TouchableOpacity key={String(r.value)} style={[f.chip, form.remind === r.value ? f.chipOn : null]} onPress={() => setForm({ ...form, remind: r.value })}>
+                    <Text style={[f.chipText, form.remind === r.value ? f.chipTextOn : null]}>{r.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
+              <TouchableOpacity style={[s.btn, { marginTop: 16 }]} onPress={save} disabled={busy}>
+                {busy ? <ActivityIndicator color={COLORS.primaryText} /> : <Text style={s.btnText}>Enregistrer</Text>}
+              </TouchableOpacity>
+              {form.id ? (
+                <TouchableOpacity style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setForm(EMPTY_FORM)}>
+                  <Text style={s.iconBtnText}>Annuler la modification</Text>
+                </TouchableOpacity>
+              ) : null}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }

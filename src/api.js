@@ -130,7 +130,7 @@ export function deleteShare(id) {
 }
 
 export function agendaList() {
-  return request('/api/agenda');
+  return request('/api/agenda?all=1');
 }
 
 export function agendaSave(id, event) {
