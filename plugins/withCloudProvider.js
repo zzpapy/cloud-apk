@@ -89,6 +89,35 @@ module.exports = function withCloudProvider(config) {
         },
       });
     }
+
+    // « Ouvrir avec Mon cloud » pour les fichiers de rendez-vous (.ics) : l'appli les ajoute à l'agenda.
+    const main = (app.activity || []).find((x) => x.$['android:name'] === '.MainActivity');
+    if (main) {
+      main['intent-filter'] = main['intent-filter'] || [];
+      const already = main['intent-filter'].some((f) => (f.data || []).some((d) => d.$['android:mimeType'] === 'text/calendar'));
+      if (!already) {
+        main['intent-filter'].push({
+          action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
+          category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+          data: [
+            { $: { 'android:mimeType': 'text/calendar' } },
+            { $: { 'android:mimeType': 'text/x-vcalendar' } },
+            { $: { 'android:mimeType': 'application/ics' } },
+          ],
+        });
+        main['intent-filter'].push({
+          action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
+          category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+          data: [
+            { $: { 'android:scheme': 'file' } },
+            { $: { 'android:scheme': 'content' } },
+            { $: { 'android:host': '*' } },
+            { $: { 'android:mimeType': '*/*' } },
+            { $: { 'android:pathPattern': '.*\\\\.ics' } },
+          ],
+        });
+      }
+    }
     return cfg;
   });
 

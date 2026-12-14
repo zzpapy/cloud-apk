@@ -35,17 +35,17 @@ function authHeaders() {
   return token ? { Authorization: 'Bearer ' + token } : {};
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, raw } = {}) {
   let res;
   try {
     res = await fetch(BASE_URL + path, {
       method,
       headers: {
         Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(raw ? { 'Content-Type': 'text/calendar' } : body ? { 'Content-Type': 'application/json' } : {}),
         ...authHeaders(),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: raw ? raw : body ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
     throw new ApiError('Serveur injoignable. Vérifie ta connexion.', 0);
@@ -135,6 +135,11 @@ export function agendaList() {
 
 export function agendaSave(id, event) {
   return request(id ? '/api/agenda/' + id : '/api/agenda', { method: 'POST', body: event });
+}
+
+// Envoie le contenu d'un fichier .ics : les rendez-vous qu'il contient sont ajoutés à l'agenda.
+export function agendaImport(ics) {
+  return request('/api/agenda/import', { method: 'POST', raw: ics });
 }
 
 export function agendaDelete(id) {

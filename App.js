@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { StatusBar } from 'expo-status-bar';
 import { useIncomingShare } from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Text, TouchableOpacity, View } from 'react-native';
 
 import * as api from './src/api';
 import { COLORS } from './src/config';
@@ -63,6 +63,20 @@ function isFile(payload) {
   return payload.contentType === 'website' && !!payload.contentMimeType && !isHtml(payload);
 }
 
+// Fichier de rendez-vous ouvert avec « Ouvrir avec Mon cloud » : adresse locale (content:// ou file://).
+function isLocalFileUrl(url) {
+  return /^(content|file):\/\//i.test(String(url || ''));
+}
+
+async function readText(uri) {
+  try {
+    return await FileSystem.readAsStringAsync(uri);
+  } catch (e) {
+    const res = await fetch(uri);
+    return await res.text();
+  }
+}
+
 function linkFileName(link, index) {
   const host = (/^https?:\/\/([^\/?#]+)/i.exec(link) || [])[1] || 'lien';
   return ('Lien ' + host.replace(/^www\./i, '')).replace(/[\\/:*?"<>|\x00-\x1F]+/g, '_') + '.txt';
@@ -75,6 +89,8 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [linkFiles, setLinkFiles] = useState([]); // liens partagés, convertis en petits fichiers texte
 
+  const [pendingIcs, setPendingIcs] = useState([]); // fichiers .ics ouverts avec l'appli, en attente d'être ajoutés à l'agenda
+
   const { sharedPayloads, resolvedSharedPayloads, clearSharedPayloads, error: shareError } = useIncomingShare();
 
   useEffect(() => {
@@ -83,6 +99,57 @@ export default function App() {
       setReady(true);
     });
   }, []);
+
+  // « Ouvrir avec Mon cloud » sur un fichier de rendez-vous : on garde son adresse jusqu'à ce qu'on soit connecté.
+  useEffect(() => {
+    const add = (url) => {
+      if (isLocalFileUrl(url)) {
+        setPendingIcs((cur) => (cur.includes(url) ? cur : [...cur, url]));
+      }
+    };
+    Linking.getInitialURL()
+      .then(add)
+      .catch(() => {});
+    const sub = Linking.addEventListener('url', (event) => add(event.url));
+    return () => sub.remove();
+  }, []);
+
+  // Connecté : le rendez-vous est envoyé à l'agenda, puis on le dit à l'écran.
+  useEffect(() => {
+    if (!session || pendingIcs.length === 0) {
+      return;
+    }
+    const batch = pendingIcs;
+    setPendingIcs([]);
+    (async () => {
+      let added = 0;
+      let skipped = 0;
+      let first = null;
+      let failure = '';
+      for (const uri of batch) {
+        try {
+          const data = await api.agendaImport(await readText(uri));
+          added += data.added || 0;
+          skipped += data.skipped || 0;
+          if (!first && data.events && data.events.length > 0) {
+            first = data.events[0];
+          }
+        } catch (e) {
+          failure = e.message || "Ce fichier n'a pas pu être lu.";
+        }
+      }
+      if (added > 0 && first) {
+        Alert.alert(
+          'Ajouté à ton agenda',
+          first.title + '\n' + first.label + ' à ' + first.start + (first.remindLabel ? '\nAlerte : ' + first.remindLabel.toLowerCase() : '') + (added > 1 ? '\n(+' + (added - 1) + ' autre(s))' : '')
+        );
+      } else if (skipped > 0) {
+        Alert.alert('Agenda', 'Ce rendez-vous est déjà dans ton agenda.');
+      } else {
+        Alert.alert('Agenda', failure || "Aucun rendez-vous trouvé dans ce fichier.");
+      }
+    })();
+  }, [session, pendingIcs]);
 
   // Jeton refusé par le serveur : on oublie le compte et on redemande le mot de passe.
   useEffect(() => {
