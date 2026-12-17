@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
 import { COLORS } from '../config';
@@ -68,6 +68,17 @@ function cleanTime(text) {
   return m ? m[1].padStart(2, '0') + ':' + m[2] : null;
 }
 
+// Saisie d'une heure : on tape les chiffres, le « : » se met tout seul (« 1000 » -> « 10:00 », « 930 » -> « 9:30 »).
+function maskTime(text) {
+  const all = (text || '').replace(/\D/g, '');
+  if (all === '') {
+    return '';
+  }
+  const hourLen = all[0] > '2' ? 1 : 2;
+  const d = all.slice(0, hourLen + 2);
+  return d.length <= hourLen ? d : d.slice(0, hourLen) + ':' + d.slice(hourLen);
+}
+
 // « 2026-12-14 » -> « lundi 14 décembre 2026 »
 function dayLabel(isoDate) {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -88,20 +99,38 @@ export default function AgendaScreen({ onBack }) {
   const [selected, setSelected] = useState(null); // « 2026-12-14 » quand la fenêtre du jour est ouverte
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
+  const [formOpen, setFormOpen] = useState(false); // formulaire visible seulement après « Ajouter » ou « Modifier » quand le jour a déjà des événements
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent) => {
     try {
       const data = await api.agendaList();
       setItems(data.items || []);
       setError('');
     } catch (e) {
-      setError(e.message);
+      if (!silent) {
+        setError(e.message);
+      }
       setItems((cur) => cur || []);
     }
   }, []);
 
+  // Mise à jour automatique : à l'ouverture, toutes les 15 secondes tant que l'appli est au premier plan, et au retour dans l'appli.
   useEffect(() => {
     load();
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        load(true);
+      }
+    }, 15000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        load(true);
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [load]);
 
   // Autorisation d'accès à l'agenda du téléphone : sert à l'agenda « Mon cloud » proposé aux autres applis.
@@ -138,18 +167,21 @@ export default function AgendaScreen({ onBack }) {
   const openDay = (day) => {
     setError('');
     setForm(EMPTY_FORM);
+    setFormOpen(false);
     setSelected(day);
   };
 
   const closeDay = () => {
     setSelected(null);
     setForm(EMPTY_FORM);
+    setFormOpen(false);
     setError('');
   };
 
   const editItem = (item) => {
     setError('');
     setForm({ id: item.id, title: item.title, start: item.start, end: item.end || '', remind: item.remind });
+    setFormOpen(true);
   };
 
   const save = async () => {
@@ -172,6 +204,7 @@ export default function AgendaScreen({ onBack }) {
     try {
       await api.agendaSave(form.id, { title: form.title.trim(), date: selected, start, end, remind: form.remind });
       setForm(EMPTY_FORM);
+      setFormOpen(false);
       await load();
     } catch (e) {
       setError(e.message);
@@ -193,6 +226,7 @@ export default function AgendaScreen({ onBack }) {
             setItems((cur) => (cur || []).filter((x) => x.id !== item.id));
             if (form.id === item.id) {
               setForm(EMPTY_FORM);
+              setFormOpen(false);
             }
           } catch (e) {
             setError(e.message);
@@ -214,6 +248,7 @@ export default function AgendaScreen({ onBack }) {
   }
 
   const dayItems = selected ? byDay[selected] || [] : [];
+  const showForm = formOpen || dayItems.length === 0;
 
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>
@@ -296,7 +331,7 @@ export default function AgendaScreen({ onBack }) {
                       {it.end ? ' – ' + it.end : ''}
                     </Text>
                     <Text style={s.rowName}>{it.title}</Text>
-                    {it.remindLabel ? <Text style={s.rowMeta}>🔔 {it.remindLabel} avant</Text> : null}
+                    {it.remindLabel ? <Text style={s.rowMeta}>🔔 {it.remindLabel}</Text> : null}
                   </TouchableOpacity>
                   <TouchableOpacity style={s.iconBtn} onPress={() => editItem(it)}>
                     <Text style={s.iconBtnText}>Modifier</Text>
@@ -307,30 +342,46 @@ export default function AgendaScreen({ onBack }) {
                 </View>
               ))}
 
-              <Text style={[f.sheetTitle, { marginTop: 14, textTransform: 'none' }]}>{form.id ? "Modifier l'événement" : 'Nouvel événement'}</Text>
-              <Text style={f.label}>Titre</Text>
-              <TextInput style={s.input} placeholder="Ex. Rendez-vous dentiste" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} maxLength={150} />
-              <Text style={f.label}>Heure de début</Text>
-              <TextInput style={s.input} placeholder="HH:MM, ex. 14:30" value={form.start} onChangeText={(v) => setForm({ ...form, start: v })} keyboardType="numbers-and-punctuation" />
-              <Text style={f.label}>Heure de fin (facultatif)</Text>
-              <TextInput style={s.input} placeholder="HH:MM, ex. 15:30" value={form.end} onChangeText={(v) => setForm({ ...form, end: v })} keyboardType="numbers-and-punctuation" />
-              <Text style={f.label}>Rappel sur le téléphone</Text>
-              <View style={f.chips}>
-                {REMINDERS.map((r) => (
-                  <TouchableOpacity key={String(r.value)} style={[f.chip, form.remind === r.value ? f.chipOn : null]} onPress={() => setForm({ ...form, remind: r.value })}>
-                    <Text style={[f.chipText, form.remind === r.value ? f.chipTextOn : null]}>{r.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              {error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
-              <TouchableOpacity style={[s.btn, { marginTop: 16 }]} onPress={save} disabled={busy}>
-                {busy ? <ActivityIndicator color={COLORS.primaryText} /> : <Text style={s.btnText}>Enregistrer</Text>}
-              </TouchableOpacity>
-              {form.id ? (
-                <TouchableOpacity style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setForm(EMPTY_FORM)}>
-                  <Text style={s.iconBtnText}>Annuler la modification</Text>
+              {!showForm && error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
+              {showForm ? (
+                <View>
+                <Text style={[f.sheetTitle, { marginTop: 14, textTransform: 'none' }]}>{form.id ? "Modifier l'événement" : 'Nouvel événement'}</Text>
+                <Text style={f.label}>Titre</Text>
+                <TextInput style={s.input} placeholder="Ex. Rendez-vous dentiste" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} maxLength={150} />
+                <Text style={f.label}>Heure de début</Text>
+                <TextInput style={s.input} placeholder="HH:MM, ex. 14:30" value={form.start} onChangeText={(v) => setForm({ ...form, start: maskTime(v) })} keyboardType="number-pad" maxLength={5} />
+                <Text style={f.label}>Heure de fin (facultatif)</Text>
+                <TextInput style={s.input} placeholder="HH:MM, ex. 15:30" value={form.end} onChangeText={(v) => setForm({ ...form, end: maskTime(v) })} keyboardType="number-pad" maxLength={5} />
+                <Text style={f.label}>Rappel sur le téléphone</Text>
+                <View style={f.chips}>
+                  {REMINDERS.map((r) => (
+                    <TouchableOpacity key={String(r.value)} style={[f.chip, form.remind === r.value ? f.chipOn : null]} onPress={() => setForm({ ...form, remind: r.value })}>
+                      <Text style={[f.chipText, form.remind === r.value ? f.chipTextOn : null]}>{r.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {error ? <Text style={[s.error, { marginTop: 10 }]}>{error}</Text> : null}
+                <TouchableOpacity style={[s.btn, { marginTop: 16 }]} onPress={save} disabled={busy}>
+                  {busy ? <ActivityIndicator color={COLORS.primaryText} /> : <Text style={s.btnText}>Enregistrer</Text>}
                 </TouchableOpacity>
-              ) : null}
+                {form.id || (formOpen && dayItems.length > 0) ? (
+                  <TouchableOpacity
+                    style={{ marginTop: 10, alignItems: 'center' }}
+                    onPress={() => {
+                      setForm(EMPTY_FORM);
+                      setFormOpen(false);
+                      setError('');
+                    }}
+                  >
+                    <Text style={s.iconBtnText}>{form.id ? 'Annuler la modification' : 'Annuler'}</Text>
+                  </TouchableOpacity>
+                ) : null}
+                </View>
+              ) : (
+                <TouchableOpacity style={[s.btn, { marginTop: 16 }]} onPress={() => setFormOpen(true)}>
+                  <Text style={s.btnText}>Ajouter un événement</Text>
+                </TouchableOpacity>
+              )}
             </ScrollView>
           </View>
         </KeyboardAvoidingView>

@@ -1,12 +1,31 @@
 const fs = require('fs');
 const path = require('path');
-const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const { withAndroidManifest, withDangerousMod, withMainActivity } = require('expo/config-plugins');
+
+const SHARED_TEXT_FILE_KOTLIN = `  override fun onNewIntent(intent: android.content.Intent) {
+    markSharedTextFile(intent)
+    super.onNewIntent(intent)
+  }
+
+  // Un fichier .txt partagé arrive en text/plain, et expo-sharing ne lit alors que le texte : on le présente comme un fichier.
+  private fun markSharedTextFile(intent: android.content.Intent?) {
+    if (intent?.action == android.content.Intent.ACTION_SEND && intent.type == "text/plain") {
+      @Suppress("DEPRECATION")
+      val stream = intent.getParcelableExtra<android.os.Parcelable>(android.content.Intent.EXTRA_STREAM)
+      if (stream is android.net.Uri) {
+        intent.type = "application/octet-stream"
+      }
+    }
+  }
+`;
 
 const PACKAGE = 'com.zzpapy.cloud';
 const PROVIDER = PACKAGE + '.CloudDocumentsProvider';
 const WATCH_SERVICE = PACKAGE + '.DepositWatchService';
 const WATCH_ACTIVITY = PACKAGE + '.WatchActivity';
-const KOTLIN_FILES = ['CloudDocumentsProvider.kt', 'DepositWatchService.kt', 'WatchActivity.kt', 'CalendarBridge.kt'];
+const FT_SERVICE = PACKAGE + '.FtCalendarService';
+const ADD_EVENT_ACTIVITY = PACKAGE + '.AddEventActivity';
+const KOTLIN_FILES = ['CloudDocumentsProvider.kt', 'DepositWatchService.kt', 'WatchActivity.kt', 'CalendarBridge.kt', 'FtCalendarService.kt', 'AddEventActivity.kt'];
 const PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
@@ -16,10 +35,35 @@ const PERMISSIONS = [
   'android.permission.WRITE_CALENDAR',
 ];
 
+const FT_ACCESSIBILITY_XML = `<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewClicked|typeWindowContentChanged|typeWindowStateChanged|typeNotificationStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagIncludeNotImportantViews|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="200" />
+`;
+
 // Ajoute « Mon cloud » au sélecteur de fichiers d'Android (fournisseur Kotlin) et la surveillance des
 // dépôts (service Kotlin + activité invisible qui le démarre) : copie les fichiers Kotlin dans le projet
 // Android généré et les déclare dans le manifeste.
 module.exports = function withCloudProvider(config) {
+  // Partage d'un fichier .txt vers « Mon cloud » : ajout dans MainActivity.
+  config = withMainActivity(config, (cfg) => {
+    let src = cfg.modResults.contents;
+    if (!src.includes('markSharedTextFile')) {
+      const call = /^([ \t]*)super\.onCreate\(null\)/m;
+      const head = /^class MainActivity.*\{[ \t]*\r?\n/m;
+      if (!call.test(src) || !head.test(src)) {
+        throw new Error('withCloudProvider : MainActivity.kt ne ressemble pas à ce qui est attendu');
+      }
+      src = src.replace(call, '$1markSharedTextFile(intent)\n$1super.onCreate(null)');
+      src = src.replace(head, (m) => m + SHARED_TEXT_FILE_KOTLIN + '\n');
+      cfg.modResults.contents = src;
+    }
+    return cfg;
+  });
+
   config = withDangerousMod(config, [
     'android',
     async (cfg) => {
@@ -28,6 +72,10 @@ module.exports = function withCloudProvider(config) {
       for (const file of KOTLIN_FILES) {
         fs.copyFileSync(path.join(cfg.modRequest.projectRoot, 'plugins', file), path.join(dir, file));
       }
+      // Réglages du service d'accessibilité qui lit les pages de rendez-vous (bouton « Ajouter à l'agenda »).
+      const xmlDir = path.join(cfg.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(path.join(xmlDir, 'ft_accessibility.xml'), FT_ACCESSIBILITY_XML);
       return cfg;
     },
   ]);
@@ -80,6 +128,19 @@ module.exports = function withCloudProvider(config) {
       });
     }
 
+    if (!app.service.some((x) => x.$['android:name'] === FT_SERVICE)) {
+      app.service.push({
+        $: {
+          'android:name': FT_SERVICE,
+          'android:label': 'Mon cloud – agenda France Travail',
+          'android:exported': 'true',
+          'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
+        },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } }] }],
+        'meta-data': [{ $: { 'android:name': 'android.accessibilityservice', 'android:resource': '@xml/ft_accessibility' } }],
+      });
+    }
+
     app.activity = app.activity || [];
     if (!app.activity.some((x) => x.$['android:name'] === WATCH_ACTIVITY)) {
       app.activity.push({
@@ -89,6 +150,26 @@ module.exports = function withCloudProvider(config) {
           'android:excludeFromRecents': 'true',
           'android:theme': '@android:style/Theme.NoDisplay',
         },
+      });
+    }
+
+    // « Mon cloud » dans la liste « Ajouter à l'agenda » des applis (demande standard d'Android).
+    if (!app.activity.some((x) => x.$['android:name'] === ADD_EVENT_ACTIVITY)) {
+      app.activity.push({
+        $: {
+          'android:name': ADD_EVENT_ACTIVITY,
+          'android:label': 'Mon cloud (agenda)',
+          'android:exported': 'true',
+          'android:excludeFromRecents': 'true',
+          'android:theme': '@android:style/Theme.NoDisplay',
+        },
+        'intent-filter': [
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.INSERT' } }],
+            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+            data: [{ $: { 'android:mimeType': 'vnd.android.cursor.dir/event' } }, { $: { 'android:mimeType': 'vnd.android.cursor.item/event' } }],
+          },
+        ],
       });
     }
 

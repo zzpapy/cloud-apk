@@ -60,6 +60,10 @@ function isFile(payload) {
   if (['image', 'video', 'audio', 'file'].includes(payload.contentType)) {
     return true;
   }
+  // Fichier texte (.txt, .csv…) copié sur le téléphone par le module de partage : c'est un fichier.
+  if (payload.contentType === 'text' && /^file:/i.test(String(payload.contentUri))) {
+    return true;
+  }
   return payload.contentType === 'website' && !!payload.contentMimeType && !isHtml(payload);
 }
 

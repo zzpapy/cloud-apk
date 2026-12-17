@@ -1,5 +1,6 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Linking, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, FlatList, Image, Linking, PermissionsAndroid, Platform, Share, Switch, Text, TouchableOpacity, View } from 'react-native';
 
 import * as api from '../api';
 import FolderPicker from '../components/FolderPicker';
@@ -9,6 +10,30 @@ import { useInsets } from '../insets';
 import { ICON_MAIL, ICON_SMS, ICON_WHATSAPP } from '../icons';
 import { s } from '../styles';
 import * as watch from '../watch';
+
+const CALENDAR_PERMISSIONS = [PermissionsAndroid.PERMISSIONS.READ_CALENDAR, PermissionsAndroid.PERMISSIONS.WRITE_CALENDAR];
+
+async function calendarGranted() {
+  if (Platform.OS !== 'android') {
+    return false;
+  }
+  try {
+    const read = await PermissionsAndroid.check(CALENDAR_PERMISSIONS[0]);
+    const write = await PermissionsAndroid.check(CALENDAR_PERMISSIONS[1]);
+    return read && write;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Service « lecture de France Travail » (accessibilité) : il écrit ce petit fichier quand Android l'a activé.
+async function ftServiceOn() {
+  try {
+    return (await FileSystem.getInfoAsync(FileSystem.documentDirectory + 'ft-service.json')).exists;
+  } catch (e) {
+    return false;
+  }
+}
 
 const send = {
   row: { flexDirection: 'row', marginTop: 10 },
@@ -35,6 +60,9 @@ export default function ShareListScreen({ onBack }) {
   const [error, setError] = useState('');
   const [watching, setWatching] = useState(false);
   const [watchBusy, setWatchBusy] = useState(false);
+  const [calendarOn, setCalendarOn] = useState(false);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [ftOn, setFtOn] = useState(false);
   const [picking, setPicking] = useState(false);
 
   const load = useCallback(async () => {
@@ -54,6 +82,52 @@ export default function ShareListScreen({ onBack }) {
   useEffect(() => {
     watch.isEnabled().then(setWatching);
   }, []);
+
+  // Autorisation de l'agenda du téléphone : relue à l'ouverture et au retour depuis les paramètres d'Android.
+  useEffect(() => {
+    calendarGranted().then(setCalendarOn);
+    ftServiceOn().then(setFtOn);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        calendarGranted().then(setCalendarOn);
+        ftServiceOn().then(setFtOn);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const toggleCalendar = async (value) => {
+    setError('');
+    setCalendarBusy(true);
+    try {
+      if (value) {
+        await PermissionsAndroid.requestMultiple(CALENDAR_PERMISSIONS);
+        const granted = await calendarGranted();
+        setCalendarOn(granted);
+        if (!granted) {
+          setError("L'accès à l'agenda a été refusé. Autorise « Agenda » dans les paramètres de l'application.");
+          Linking.openSettings();
+        }
+      } else {
+        // Android ne permet pas de retirer une autorisation depuis l'appli : on ouvre ses paramètres.
+        Linking.openSettings();
+      }
+    } catch (e) {
+      setError(e.message || "Impossible de changer l'autorisation de l'agenda.");
+      setCalendarOn(await calendarGranted());
+    }
+    setCalendarBusy(false);
+  };
+
+  // Android n'active un service d'accessibilité que depuis ses propres paramètres : on les ouvre.
+  const toggleFt = async () => {
+    setError('');
+    try {
+      await Linking.sendIntent('android.settings.ACCESSIBILITY_SETTINGS');
+    } catch (e) {
+      setError("Impossible d'ouvrir les réglages d'accessibilité. Ouvre Paramètres > Accessibilité > Applications installées > Mon cloud.");
+    }
+  };
 
   const toggleWatch = async (value) => {
     setError('');
@@ -185,6 +259,26 @@ export default function ShareListScreen({ onBack }) {
           </Text>
         </View>
         <Switch value={watching} onValueChange={toggleWatch} disabled={watchBusy} />
+      </View>
+
+      <View style={alertBox.box}>
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <Text style={alertBox.title}>Agenda du téléphone</Text>
+          <Text style={alertBox.hint}>
+            Autorise l'accès à l'agenda du téléphone : l'agenda « Mon cloud » y est créé, et les rendez-vous qu'on y ajoute (par exemple depuis France Travail) arrivent dans l'Agenda du cloud. Demande aussi « Alerte de dépôt » activée.
+          </Text>
+        </View>
+        <Switch value={calendarOn} onValueChange={toggleCalendar} disabled={calendarBusy} />
+      </View>
+
+      <View style={alertBox.box}>
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <Text style={alertBox.title}>Rendez-vous des autres applis</Text>
+          <Text style={alertBox.hint}>
+            Quand une appli (France Travail, etc.) a un bouton « Ajouter à mon agenda » et que tu le touches, « Mon cloud » lit la date, l'heure et l'adresse de la page et crée le rendez-vous dans l'agenda. Android demande d'activer « Mon cloud » dans Accessibilité ; le service ne retient que les pages qui ont ce bouton et une date avec une heure.
+          </Text>
+        </View>
+        <Switch value={ftOn} onValueChange={toggleFt} />
       </View>
 
       <View style={{ paddingHorizontal: 12, marginTop: 10 }}>
